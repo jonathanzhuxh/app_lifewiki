@@ -12,32 +12,16 @@
 """
 
 import argparse
-import base64
 import json
 import os
 import re
-import subprocess
 import sys
 import unicodedata
-import urllib.parse
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
 CONTENT_DIR = BASE_DIR / "content"
 ESSAYS_DIR = CONTENT_DIR / "essays"
-
-OBSIDIAN_REPO = "jonathanzhuxh/backup_obsidian"
-OBSIDIAN_PROJECT_DIR = "3-Project/3.3 Private History"
-OBSIDIAN_RAW_FOLDER = f"{OBSIDIAN_PROJECT_DIR}/raw"
-OBSIDIAN_META_FILE = f"{OBSIDIAN_PROJECT_DIR}/archive_meta.json"
-OBSIDIAN_FILES = [
-    "私家历史 编年篇.md",
-    "私家历史 专题篇.md",
-    "时间前进 历史打弯.md",
-    "豆腐的故事.md",
-    "一位极客的消亡史.md",
-    "波短情长.md",
-]
 
 STANDALONE_META = {
     "时间前进 历史打弯.md": {
@@ -63,59 +47,7 @@ STANDALONE_META = {
 }
 
 
-# ---------------- Obsidian 同步与 Markdown 解析 ----------------
-def _gh_list_dir(remote_folder: str):
-    folder_enc = urllib.parse.quote(remote_folder)
-    proc = subprocess.run(
-        ["gh", "api", f"repos/{OBSIDIAN_REPO}/contents/{folder_enc}"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        return None
-    items = json.loads(proc.stdout)
-    return items if isinstance(items, list) else None
-
-
-def _gh_download_file(remote_path: str, local_path: Path):
-    path_enc = urllib.parse.quote(remote_path)
-    proc = subprocess.run(
-        ["gh", "api", f"repos/{OBSIDIAN_REPO}/contents/{path_enc}", "--jq", ".content"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    raw_bytes = base64.b64decode(proc.stdout.strip())
-    local_path.parent.mkdir(parents=True, exist_ok=True)
-    local_path.write_bytes(raw_bytes)
-    print(f"[SYNC] {remote_path} ({len(raw_bytes):,} bytes)")
-
-
-def sync_from_obsidian():
-    CONTENT_DIR.mkdir(parents=True, exist_ok=True)
-    structured_folders = ["chronicle", "topics", "people"]
-    has_structured = False
-
-    for sub in structured_folders:
-        remote_sub = f"{OBSIDIAN_PROJECT_DIR}/{sub}"
-        items = _gh_list_dir(remote_sub)
-        if not items:
-            continue
-        has_structured = True
-        local_sub = CONTENT_DIR / sub
-        local_sub.mkdir(parents=True, exist_ok=True)
-        for item in items:
-            if item.get("type") == "file" and item["name"].endswith(".md"):
-                _gh_download_file(item["path"], local_sub / item["name"])
-
-    if not has_structured:
-        ESSAYS_DIR.mkdir(parents=True, exist_ok=True)
-        for name in OBSIDIAN_FILES:
-            _gh_download_file(f"{OBSIDIAN_RAW_FOLDER}/{name}", ESSAYS_DIR / name)
-
-    _gh_download_file(OBSIDIAN_META_FILE, CONTENT_DIR / "archive_meta.json")
-
-
+# ---------------- Markdown 解析 ----------------
 def parse_frontmatter(text: str):
     """Zero-dependency lightweight YAML frontmatter parser."""
     if not text.startswith("---"):
@@ -501,116 +433,16 @@ def build_archive_dict():
     }
 
 
-def _safe_filename(name: str) -> str:
-    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", name).strip()
-    return cleaned or "untitled"
-
-
-def migrate_to_folders(source_dir: Path):
-    """将旧版 raw/ + archive_meta.json 拆分为 chronicle/、topics/、people/ 三个独立文件夹。"""
-    global CONTENT_DIR, ESSAYS_DIR
-    CONTENT_DIR = source_dir
-    ESSAYS_DIR = source_dir / "raw"
-
-    meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
-    chronicle_dir = source_dir / "chronicle"
-    topics_dir = source_dir / "topics"
-    people_dir = source_dir / "people"
-    chronicle_dir.mkdir(parents=True, exist_ok=True)
-    topics_dir.mkdir(parents=True, exist_ok=True)
-    people_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1. 复制编年史
-    chronicle_src = resolve_md("私家历史 编年篇.md", "私家历史_编年篇.md")
-    (chronicle_dir / "私家历史 编年篇.md").write_text(
-        chronicle_src.read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    print(f"[MIGRATE] chronicle/私家历史 编年篇.md")
-
-    # 2. 拆分并去重专题志
-    topic_meta = meta.get("topicMeta", {})
-    _, topic_sections, _ = parse_markdown_sections(resolve_md("私家历史 专题篇.md", "私家历史_专题篇.md"))
-    for i, sec in enumerate(topic_sections):
-        extra = topic_meta.get(sec["title"], {})
-        sec.update(
-            {
-                "icon": extra.get("icon", "篇"),
-                "category": extra.get("category", "专题"),
-                "tagline": extra.get("tagline", ""),
-            }
-        )
-
-    standalones = []
-    standalone_raw_map = {}
-    for idx, fname in enumerate(["时间前进 历史打弯.md", "豆腐的故事.md", "一位极客的消亡史.md", "波短情长.md"]):
-        fp = ESSAYS_DIR / fname
-        if fp.exists():
-            item = parse_topic_file(fp, idx, topic_meta)
-            standalones.append(item)
-            standalone_raw_map[item["title"]] = fp.read_text(encoding="utf-8")
-
-    unified = merge_and_dedup_topics(topic_sections, standalones)
-    for order, item in enumerate(unified, start=1):
-        title = item["title"]
-        clean_title = re.sub(r"^\d+[\.\、\s]+", "", title)
-        fname = f"{order:02d} {_safe_filename(clean_title)}.md"
-        fm_lines = [
-            "---",
-            f"title: {clean_title}",
-            f"category: {item.get('category', '专题')}",
-            f"tagline: {item.get('tagline', '')}",
-            f"order: {order}",
-            "---",
-            "",
-        ]
-        if title in standalone_raw_map:
-            body = strip_frontmatter(standalone_raw_map[title]).strip()
-            if not re.match(r"^#\s+", body):
-                body = f"# {clean_title}\n\n{body}"
-        else:
-            body = f"# {clean_title}\n\n" + "\n\n".join(item.get("paragraphs", []))
-        (topics_dir / fname).write_text("\n".join(fm_lines) + body + "\n", encoding="utf-8")
-        print(f"[MIGRATE] topics/{fname}")
-
-    # 3. 拆分人物传
-    for order, p in enumerate(meta.get("people", []), start=1):
-        name = p["name"]
-        fname = f"{order:02d} {_safe_filename(name)}.md"
-        fm_lines = [
-            "---",
-            f"name: {name}",
-            f"relation: {p.get('relation', '故人')}",
-            f"role: {p.get('role', '')}",
-            f"order: {order}",
-        ]
-        if p.get("aliases"):
-            aliases_str = ", ".join(p["aliases"])
-            fm_lines.append(f"aliases: [{aliases_str}]")
-        fm_lines.extend(["---", "", f"# {name}", "", p.get("note", ""), ""])
-        (people_dir / fname).write_text("\n".join(fm_lines), encoding="utf-8")
-        print(f"[MIGRATE] people/{fname}")
-
-    print(f"[DONE] 已生成 chronicle/、topics/ ({len(unified)} 篇)、people/ ({len(meta.get('people', []))} 位)，原 raw/ 已保留。")
-
-
 def main():
     parser = argparse.ArgumentParser(description="整理私家历史文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
-    parser.add_argument("--sync-obsidian", action="store_true", help="先从 backup_obsidian 拉取最新文稿")
     parser.add_argument("--source-dir", type=Path, help="直接指定本地 3.3 Private History 目录（CI/Actions 用）")
-    parser.add_argument("--migrate", type=Path, help="将指定目录的旧版 raw/ 拆分为 chronicle/、topics/、people/ 三个文件夹")
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
     args = parser.parse_args()
-
-    if args.migrate:
-        migrate_to_folders(args.migrate)
-        return
 
     global CONTENT_DIR, ESSAYS_DIR
     if args.source_dir:
         CONTENT_DIR = args.source_dir
         ESSAYS_DIR = args.source_dir / "raw"
-    elif args.sync_obsidian:
-        sync_from_obsidian()
 
     archive_data = build_archive_dict()
     stats = (
