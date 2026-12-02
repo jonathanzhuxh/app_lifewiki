@@ -81,41 +81,49 @@ STANDALONE_META = {
 }
 
 
-# ---------------- OpenSSL 1.1+ AES-256-GCM (via Python's bundled libcrypto) ----------------
+# ---------------- OpenSSL 1.1+ AES-256-GCM (macOS + Linux 通用) ----------------
 def _load_libcrypto():
     candidates = [
         os.path.join(os.path.dirname(ssl._ssl.__file__), "..", "..", "libcrypto.1.1.dylib"),
         os.path.join(os.path.dirname(ssl._ssl.__file__), "..", "..", "libcrypto.3.dylib"),
         ctypes.util.find_library("crypto"),
+        "libcrypto.so.3",
+        "libcrypto.so.1.1",
     ]
     for path in candidates:
-        if path and os.path.exists(path):
+        if not path:
+            continue
+        try:
             lib = ctypes.CDLL(path)
-            lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
-            lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
-            lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
-            lib.EVP_EncryptInit_ex.argtypes = [
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
-            ]
-            lib.EVP_EncryptUpdate.argtypes = [
-                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
-            ]
-            lib.EVP_EncryptFinal_ex.argtypes = [
-                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
-            ]
-            lib.EVP_DecryptInit_ex.argtypes = [
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
-            ]
-            lib.EVP_DecryptUpdate.argtypes = [
-                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
-            ]
-            lib.EVP_DecryptFinal_ex.argtypes = [
-                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
-            ]
-            lib.EVP_CIPHER_CTX_ctrl.argtypes = [
-                ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
-            ]
-            return lib
+        except OSError:
+            continue
+        if not hasattr(lib, "EVP_aes_256_gcm"):
+            continue
+        lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+        lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+        lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
+        lib.EVP_EncryptInit_ex.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        lib.EVP_EncryptUpdate.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
+        ]
+        lib.EVP_EncryptFinal_ex.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
+        ]
+        lib.EVP_DecryptInit_ex.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        lib.EVP_DecryptUpdate.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
+        ]
+        lib.EVP_DecryptFinal_ex.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
+        ]
+        lib.EVP_CIPHER_CTX_ctrl.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
+        ]
+        return lib
     raise RuntimeError("未找到支持 AES-256-GCM 的 libcrypto")
 
 
@@ -462,13 +470,18 @@ def encrypt_with_vault_key(plaintext_bytes: bytes, raw_key: bytes) -> dict:
 def main():
     parser = argparse.ArgumentParser(description="构建私家历史数字档案馆（复用个人主页 vault 密钥）")
     parser.add_argument("--sync-obsidian", action="store_true", help="先从 App_Obsidian_Backup 拉取最新文稿")
+    parser.add_argument("--source-dir", type=Path, help="直接指定本地 3.3 Private History 目录（CI/Actions 用）")
     parser.add_argument("--vault", type=Path, help="指定 vault.json 路径（默认自动读取个人主页仓库）")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--encrypt", action="store_true", help="用个人主页 vault 密钥加密生成 data.enc.js")
     mode.add_argument("--plain", action="store_true", help="生成离线明文版 data.js（仅限本地备份）")
     args = parser.parse_args()
 
-    if args.sync_obsidian:
+    global CONTENT_DIR, ESSAYS_DIR
+    if args.source_dir:
+        CONTENT_DIR = args.source_dir
+        ESSAYS_DIR = args.source_dir / "raw"
+    elif args.sync_obsidian:
         sync_from_obsidian()
 
     archive_data = build_archive_dict()
@@ -490,8 +503,8 @@ def main():
         return
 
     vault = load_vault_json(args.vault)
-    username = input("请输入个人主页 Vault 用户名: ").strip()
-    password = getpass.getpass("请输入个人主页 Vault 密码: ")
+    username = os.environ.get("VAULT_USER") or input("请输入个人主页 Vault 用户名: ").strip()
+    password = os.environ.get("VAULT_PASS") or getpass.getpass("请输入个人主页 Vault 密码: ")
     if not username or not password:
         print("错误：用户名和密码均不能为空。", file=sys.stderr)
         sys.exit(1)
