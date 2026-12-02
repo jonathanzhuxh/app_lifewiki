@@ -9,6 +9,11 @@
   let currentReaderIndex = -1;
   let currentReaderType = "chronicle";
 
+  // 互链索引（解密后自动构建）
+  let personAliasMap = new Map(); // alias -> personIndex
+  let articleTitleMap = new Map(); // title -> { type, index }
+  let linkRegex = null;
+
   // ---------- DOM 引用 ----------
   const authGate = document.getElementById("authGate");
   const authForm = document.getElementById("authForm");
@@ -79,13 +84,7 @@
     return diff === 0;
   }
 
-  async function decryptArchive(encPayload, username, password) {
-    if (!window.crypto || !window.crypto.subtle) {
-      throw new Error(
-        "当前浏览器在 file:// 协议下限制了 Web Crypto 解密。请通过 HTTPS（如 GitHub Pages）打开，或在本地运行 `python3 -m http.server 8000` 后访问 http://localhost:8000。"
-      );
-    }
-
+  async function decryptArchiveV1(encPayload, username, password) {
     const salt = b64ToBytes(encPayload.salt);
     const iv = b64ToBytes(encPayload.iv);
     const expectedMac = b64ToBytes(encPayload.mac);
@@ -93,20 +92,16 @@
     const iterations = encPayload.iter || 310000;
 
     const passBytes = new TextEncoder().encode(`${username.trim()}::${password}`);
-    const baseKey = await crypto.subtle.importKey("raw", passBytes, "PBKDF2", false, [
-      "deriveBits",
-    ]);
-
+    const baseKey = await crypto.subtle.importKey("raw", passBytes, "PBKDF2", false, ["deriveBits"]);
     const derivedBits = await crypto.subtle.deriveBits(
       { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
       baseKey,
-      512 // 64 bytes: 32B AES-256 + 32B HMAC-SHA256
+      512
     );
     const keyBytes = new Uint8Array(derivedBits);
     const encKeyBytes = keyBytes.slice(0, 32);
     const macKeyBytes = keyBytes.slice(32, 64);
 
-    // 1. 先验证 HMAC-SHA256 (Encrypt-then-MAC)
     const hmacKey = await crypto.subtle.importKey(
       "raw",
       macKeyBytes,
@@ -114,24 +109,14 @@
       false,
       ["sign"]
     );
-    const macInput = concatBytes(salt, iv, ct);
-    const actualMac = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, macInput));
-
+    const actualMac = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, concatBytes(salt, iv, ct)));
     if (!timingSafeEqual(actualMac, expectedMac)) {
       throw new Error("用户名或密码不正确，无法解密档案馆。");
     }
 
-    // 2. HMAC 通过后再用 AES-256-CBC 解密
-    const aesKey = await crypto.subtle.importKey(
-      "raw",
-      encKeyBytes,
-      { name: "AES-CBC" },
-      false,
-      ["decrypt"]
-    );
+    const aesKey = await crypto.subtle.importKey("raw", encKeyBytes, { name: "AES-CBC" }, false, ["decrypt"]);
     const plainBuf = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, aesKey, ct);
-    const plainText = new TextDecoder().decode(plainBuf);
-    return JSON.parse(plainText);
+    return JSON.parse(new TextDecoder().decode(plainBuf));
   }
 
   // ---------- 工具函数 ----------
@@ -143,24 +128,124 @@
       .replace(/"/g, "&quot;");
   }
 
-  function renderInlineMarkdown(text) {
-    return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
   function formatChars(n) {
     return n >= 10000 ? `${(n / 10000).toFixed(2)} 万字` : `${n.toLocaleString()} 字`;
   }
 
+  // ---------- 构建三板块互链索引 ----------
+  function buildCrossLinkIndex() {
+    personAliasMap = new Map();
+    articleTitleMap = new Map();
+
+    // 1. 注册人物别名
+    (DATA.people || []).forEach((p, idx) => {
+      const aliases = new Set([p.name, ...(p.aliases || [])]);
+      // 自动拆出括号内的别名，如 "竺修（咻咻）" -> "竺修", "咻咻"
+      const m = p.name.match(/^(.+?)[（(](.+?)[）)]$/);
+      if (m) {
+        aliases.add(m[1].trim());
+        aliases.add(m[2].trim());
+      }
+      aliases.forEach((a) => {
+        if (a && a.length >= 2) personAliasMap.set(a, idx);
+      });
+    });
+
+    // 2. 注册文章标题（专题志 & 独立别册）
+    (DATA.topics.essays || []).forEach((es, idx) => {
+      articleTitleMap.set(es.title, { type: "topics", index: idx });
+      const clean = es.title.replace(/^\d+\.\s*/, "");
+      if (clean.length >= 2) articleTitleMap.set(clean, { type: "topics", index: idx });
+    });
+    (DATA.books || []).forEach((bk, idx) => {
+      articleTitleMap.set(bk.title, { type: "books", index: idx });
+      articleTitleMap.set(`《${bk.title}》`, { type: "books", index: idx });
+    });
+
+    // 3. 合并按长度降序生成单次扫描正则（优先匹配长词，避免短词截断）
+    const tokens = [
+      ...Array.from(articleTitleMap.keys()),
+      ...Array.from(personAliasMap.keys()),
+    ]
+      .filter((t) => t.length >= 2)
+      .sort((a, b) => b.length - a.length);
+
+    linkRegex = tokens.length ? new RegExp(`(${tokens.map(escapeRegex).join("|")})`, "g") : null;
+
+    // 4. 为每位人物自动扫描全库出现的篇章，补全双向引用
+    const allDocs = [
+      ...DATA.chronicle.chapters.map((c, idx) => ({ type: "chronicle", idx, title: c.title, text: c.paragraphs.join("\n") })),
+      ...DATA.topics.essays.map((e, idx) => ({ type: "topics", idx, title: e.title, text: e.paragraphs.join("\n") })),
+      ...(DATA.books || []).map((b, idx) => ({ type: "books", idx, title: b.title, text: b.paragraphs.join("\n") })),
+    ];
+
+    (DATA.people || []).forEach((p, idx) => {
+      const myAliases = Array.from(personAliasMap.entries())
+        .filter(([, pIdx]) => pIdx === idx)
+        .map(([alias]) => alias);
+
+      const matchedRefs = [];
+      const seen = new Set();
+      for (const doc of allDocs) {
+        if (myAliases.some((al) => doc.text.includes(al))) {
+          const key = `${doc.type}:${doc.idx}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            matchedRefs.push({ type: doc.type, idx: doc.idx, title: doc.title });
+          }
+        }
+      }
+      p._autoRefs = matchedRefs;
+    });
+  }
+
+  function renderRichParagraph(text, currentTitle) {
+    // 先处理加粗，再对非标签文本做互链替换
+    const escaped = escapeHtml(text);
+    const parts = escaped.split(/(\*\*.+?\*\*)/g);
+
+    return parts
+      .map((part) => {
+        if (part.startsWith("**") && part.endsWith("**")) {
+          const inner = part.slice(2, -2);
+          return `<strong>${linkifySegment(inner, currentTitle)}</strong>`;
+        }
+        return linkifySegment(part, currentTitle);
+      })
+      .join("");
+  }
+
+  function linkifySegment(segment, currentTitle) {
+    if (!linkRegex) return segment;
+    return segment.replace(linkRegex, (match) => {
+      if (articleTitleMap.has(match)) {
+        const target = articleTitleMap.get(match);
+        // 避免文章内自己链接自己
+        const targetObj =
+          target.type === "books" ? DATA.books[target.index] : DATA.topics.essays[target.index];
+        if (targetObj && targetObj.title === currentTitle) return match;
+        return `<button type="button" class="inline-link article-link" data-link-type="${target.type}" data-link-idx="${target.index}" title="跳转至《${escapeHtml(targetObj.title)}》">${match}</button>`;
+      }
+      if (personAliasMap.has(match)) {
+        const pIdx = personAliasMap.get(match);
+        const person = DATA.people[pIdx];
+        return `<button type="button" class="inline-link person-link" data-person-idx="${pIdx}" title="在人物传中查看 ${escapeHtml(person.name)}">${match}</button>`;
+      }
+      return match;
+    });
+  }
+
   // ---------- 初始化头部与卷首语 ----------
   function initMeta() {
-    document.getElementById("brandSeal").textContent = (DATA.meta.owner || "史").slice(0, 1);
-    document.getElementById("siteTitle").textContent = DATA.meta.title;
-    document.getElementById("siteSubtitle").textContent = DATA.meta.subtitle;
     document.getElementById("heroRecipient").textContent = DATA.meta.recipient;
     document.getElementById("heroEpigraph").textContent = `“${DATA.meta.epigraph}”`;
     document.getElementById("heroSource").textContent = `—— ${DATA.meta.epigraphSource}`;
     document.getElementById("heroStats").textContent =
-      `已归档 ${DATA.meta.chronicleCount} 篇编年 · ${DATA.meta.topicCount} 篇专题 · ${DATA.meta.bookCount || 0} 本别册 · 共 ${formatChars(DATA.meta.totalChars)}`;
+      `编年史 ${DATA.meta.chronicleCount} 章 · 专题志 ${DATA.meta.topicCount + (DATA.meta.bookCount || 0)} 篇 · 人物传 ${(DATA.people || []).length} 位 · 共 ${formatChars(DATA.meta.totalChars)}`;
   }
 
   // ---------- 视图切换 ----------
@@ -177,7 +262,27 @@
     });
   }
 
-  // ---------- 视图 1：编年双轨 ----------
+  function jumpToPerson(personIdx) {
+    closeReader();
+    searchInput.value = "";
+    activeRelationFilter = "全部";
+    document.querySelectorAll("#peopleFilters .pill").forEach((b) => {
+      b.classList.toggle("active", b.dataset.rel === "全部");
+    });
+    renderPeople();
+    switchView("people");
+
+    const card = document.getElementById(`person-card-${personIdx}`);
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.classList.remove("highlight-flash");
+      void card.offsetWidth;
+      card.classList.add("highlight-flash");
+      setTimeout(() => card.classList.remove("highlight-flash"), 2200);
+    }
+  }
+
+  // ---------- 板块 1：编年史 ----------
   function renderChronicle() {
     const ruler = document.getElementById("yearRuler");
     const container = document.getElementById("dualTimeline");
@@ -217,12 +322,12 @@
             <div class="timeline-personal-wrap">
               <div class="personal-card" data-idx="${idx}" role="button" tabindex="0">
                 <div class="card-top-meta">
-                  <span>📍 ${escapeHtml(ch.location || "记忆坐标")}</span>
+                  <span>${escapeHtml(ch.location || "")}</span>
                   <span>${formatChars(ch.charCount)}</span>
                 </div>
                 <h3>${escapeHtml(ch.title)}</h3>
                 <p>${escapeHtml(ch.personalSummary)}</p>
-                <span class="read-more-link">展开完整正文 →</span>
+                <span class="read-more-link">阅读全文 →</span>
               </div>
             </div>
           </div>
@@ -242,26 +347,21 @@
     });
   }
 
-  // ---------- 视图 2：专题展馆 ----------
+  // ---------- 板块 2：专题志 ----------
   function renderTopics() {
     const grid = document.getElementById("topicsGrid");
     grid.innerHTML = DATA.topics.essays
       .map(
         (es, idx) => `
           <div class="topic-card" data-idx="${idx}" role="button" tabindex="0">
-            <div>
-              <div class="topic-card-head">
-                <div class="topic-seal">${escapeHtml(es.icon)}</div>
-                <div>
-                  <div class="topic-cat">${escapeHtml(es.category)}</div>
-                  <h3>${escapeHtml(es.title)}</h3>
-                </div>
-              </div>
-              <p class="topic-tagline" style="margin-top:0.9rem;">${escapeHtml(es.tagline)}</p>
+            <div class="card-body">
+              <span class="card-tag">${escapeHtml(es.category)}</span>
+              <h3>${escapeHtml(es.title)}</h3>
+              <p class="topic-tagline">${escapeHtml(es.tagline)}</p>
             </div>
-            <div class="topic-foot">
+            <div class="card-footer">
               <span>${formatChars(es.charCount)}</span>
-              <span class="read-more-link">进入展厅阅读 →</span>
+              <span class="read-more-link">阅读 →</span>
             </div>
           </div>
         `
@@ -285,17 +385,12 @@
       .map(
         (bk, idx) => `
           <div class="topic-card" data-book-idx="${idx}" role="button" tabindex="0">
-            <div>
-              <div class="topic-card-head">
-                <div class="topic-seal" style="background:var(--accent-history-bg);color:var(--accent-history);border-color:color-mix(in srgb, var(--accent-history) 28%, transparent);">${escapeHtml(bk.icon)}</div>
-                <div>
-                  <div class="topic-cat">${escapeHtml(bk.category)}</div>
-                  <h3>${escapeHtml(bk.title)}</h3>
-                </div>
-              </div>
-              <p class="topic-tagline" style="margin-top:0.9rem;">${escapeHtml(bk.tagline)}</p>
+            <div class="card-body">
+              <span class="card-tag book">${escapeHtml(bk.category)}</span>
+              <h3>${escapeHtml(bk.title)}</h3>
+              <p class="topic-tagline">${escapeHtml(bk.tagline)}</p>
             </div>
-            <div class="topic-foot">
+            <div class="card-footer">
               <span>${formatChars(bk.charCount)}${bk.toc && bk.toc.length ? ` · ${bk.toc.length} 章` : ""}</span>
               <span class="read-more-link">展开单行本 →</span>
             </div>
@@ -316,58 +411,49 @@
     });
   }
 
-  // ---------- 视图 3：人物与时代词典 ----------
+  // ---------- 板块 3：人物传 ----------
   function renderPeople() {
     const grid = document.getElementById("peopleGrid");
-    const list =
-      activeRelationFilter === "全部"
-        ? DATA.people
-        : DATA.people.filter((p) => p.relation === activeRelationFilter);
+    const list = (DATA.people || [])
+      .map((p, origIdx) => ({ ...p, _origIdx: origIdx }))
+      .filter((p) => activeRelationFilter === "全部" || p.relation === activeRelationFilter);
 
     grid.innerHTML = list
-      .map(
-        (p) => `
-          <div class="person-card">
+      .map((p) => {
+        const refs = p._autoRefs || [];
+        return `
+          <div class="person-card" id="person-card-${p._origIdx}">
             <div class="person-head">
               <h3>${escapeHtml(p.name)}</h3>
               <span class="person-tag">${escapeHtml(p.relation)}</span>
             </div>
             <div class="person-role">${escapeHtml(p.role)}</div>
-            <p>${escapeHtml(p.note)}</p>
-            <div class="ref-links">
-              ${(p.refs || [])
-                .map((r) => `<button class="ref-btn" data-ref="${escapeHtml(r)}">${escapeHtml(r)}</button>`)
-                .join("")}
-            </div>
+            <p class="person-note">${escapeHtml(p.note)}</p>
+            ${
+              refs.length
+                ? `<div class="ref-links">
+                    ${refs
+                      .map(
+                        (r) =>
+                          `<button type="button" class="ref-btn" data-ref-type="${r.type}" data-ref-idx="${r.idx}">${escapeHtml(r.title)}</button>`
+                      )
+                      .join("")}
+                   </div>`
+                : ""
+            }
           </div>
-        `
-      )
+        `;
+      })
       .join("");
 
     grid.querySelectorAll(".ref-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openByAnyTitle(btn.dataset.ref));
+      btn.addEventListener("click", () => {
+        openReader(btn.dataset.refType, Number(btn.dataset.refIdx));
+      });
     });
   }
 
-  function renderGlossary() {
-    const grid = document.getElementById("glossaryGrid");
-    grid.innerHTML = DATA.glossary
-      .map(
-        (g) => `
-          <div class="glossary-card">
-            <div class="glossary-top">
-              <h3>${escapeHtml(g.term)}</h3>
-              <span class="glossary-era">${escapeHtml(g.era)}</span>
-            </div>
-            <p>${escapeHtml(g.desc)}</p>
-            <span class="person-tag">${escapeHtml(g.category)}</span>
-          </div>
-        `
-      )
-      .join("");
-  }
-
-  // ---------- 沉浸式阅读器 ----------
+  // ---------- 沉浸式阅读器（含三板块文内互链与底部关联区） ----------
   function openReader(type, index) {
     currentReaderType = type;
     currentReaderList =
@@ -383,16 +469,14 @@
 
     document.getElementById("readerCrumb").textContent =
       type === "chronicle"
-        ? "私家历史 · 编年篇"
+        ? "编年史"
         : type === "topics"
-        ? `私家历史 · 专题篇 · ${item.category || ""}`
-        : `私家历史 · 独立别册 · ${item.category || ""}`;
+        ? `专题志 · ${item.category || ""}`
+        : `专题志 · 独立别册`;
     document.getElementById("readerChars").textContent = formatChars(item.charCount);
     document.getElementById("readerYears").textContent = item.years || item.category || "";
     document.getElementById("readerTitle").textContent = item.title;
-    document.getElementById("readerLocation").textContent = item.location
-      ? `📍 ${item.location}`
-      : item.tagline || "";
+    document.getElementById("readerLocation").textContent = item.location || item.tagline || "";
 
     const eraBox = document.getElementById("readerEraBox");
     const eraList = document.getElementById("readerEraList");
@@ -426,13 +510,46 @@
         .map((b) => {
           if (b.type === "h2") return `<h2 id="${escapeHtml(b.id || "")}">${escapeHtml(b.text)}</h2>`;
           if (b.type === "h3") return `<h3>${escapeHtml(b.text)}</h3>`;
-          return `<p>${renderInlineMarkdown(b.text)}</p>`;
+          return `<p>${renderRichParagraph(b.text, item.title)}</p>`;
         })
         .join("");
     } else {
       contentEl.innerHTML = item.paragraphs
-        .map((p) => `<p>${renderInlineMarkdown(p)}</p>`)
+        .map((p) => `<p>${renderRichParagraph(p, item.title)}</p>`)
         .join("");
+    }
+
+    // 绑定正文内互链点击
+    contentEl.querySelectorAll(".person-link").forEach((btn) => {
+      btn.addEventListener("click", () => jumpToPerson(Number(btn.dataset.personIdx)));
+    });
+    contentEl.querySelectorAll(".article-link").forEach((btn) => {
+      btn.addEventListener("click", () => openReader(btn.dataset.linkType, Number(btn.dataset.linkIdx)));
+    });
+
+    // 文末汇总本篇提及的人物与关联篇章
+    const fullText = item.paragraphs.join("\n");
+    const mentionedPeople = (DATA.people || [])
+      .map((p, idx) => ({ p, idx }))
+      .filter(({ idx }) =>
+        Array.from(personAliasMap.entries()).some(([alias, pIdx]) => pIdx === idx && fullText.includes(alias))
+      );
+
+    const mentionsBox = document.getElementById("readerMentions");
+    const mentionsList = document.getElementById("readerMentionsList");
+    if (mentionedPeople.length > 0) {
+      mentionsBox.classList.remove("hidden");
+      mentionsList.innerHTML = mentionedPeople
+        .map(
+          ({ p, idx }) =>
+            `<button type="button" class="ref-btn person-ref" data-person-idx="${idx}">人物传 · ${escapeHtml(p.name)}</button>`
+        )
+        .join("");
+      mentionsList.querySelectorAll("[data-person-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => jumpToPerson(Number(btn.dataset.personIdx)));
+      });
+    } else {
+      mentionsBox.classList.add("hidden");
     }
 
     prevArticleBtn.disabled = index <= 0;
@@ -446,13 +563,6 @@
   function closeReader() {
     readerModal.classList.add("hidden");
     document.body.style.overflow = "";
-  }
-
-  function openByAnyTitle(title) {
-    const cIdx = DATA.chronicle.chapters.findIndex((item) => item.title === title);
-    if (cIdx !== -1) return openReader("chronicle", cIdx);
-    const tIdx = DATA.topics.essays.findIndex((item) => item.title === title);
-    if (tIdx !== -1) return openReader("topics", tIdx);
   }
 
   // ---------- 全文检索 ----------
@@ -480,20 +590,35 @@
       });
     };
 
-    scan("chronicle", "编年篇", DATA.chronicle.chapters);
-    scan("topics", "专题篇", DATA.topics.essays);
+    scan("chronicle", "编年史", DATA.chronicle.chapters);
+    scan("topics", "专题志", DATA.topics.essays);
     scan("books", "独立别册", DATA.books || []);
 
+    // 也检索人物传
+    (DATA.people || []).forEach((p, idx) => {
+      const hay = `${p.name} ${p.role} ${p.note}`.toLowerCase();
+      if (hay.includes(lowerQ)) {
+        matches.push({
+          type: "person",
+          label: "人物传",
+          idx,
+          title: `${p.name} · ${p.role}`,
+          snippet: p.note,
+          count: 1,
+        });
+      }
+    });
+
     switchView("search");
-    document.getElementById("searchSummary").textContent = `关键词 “${q}” 共命中 ${matches.length} 篇档案`;
+    document.getElementById("searchSummary").textContent = `关键词 “${q}” 共命中 ${matches.length} 项`;
 
     const resultsEl = document.getElementById("searchResults");
     if (matches.length === 0) {
-      resultsEl.innerHTML = `<div class="search-item"><p>未找到包含 “${escapeHtml(q)}” 的记忆片段。</p></div>`;
+      resultsEl.innerHTML = `<div class="search-item"><p>未找到包含 “${escapeHtml(q)}” 的内容。</p></div>`;
       return;
     }
 
-    const regex = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+    const regex = new RegExp(`(${escapeRegex(q)})`, "gi");
 
     resultsEl.innerHTML = matches
       .map(
@@ -510,7 +635,8 @@
     resultsEl.querySelectorAll(".search-item").forEach((el) => {
       el.addEventListener("click", () => {
         const m = matches[Number(el.dataset.match)];
-        openReader(m.type, m.idx);
+        if (m.type === "person") jumpToPerson(m.idx);
+        else openReader(m.type, m.idx);
       });
     });
   }
@@ -518,6 +644,8 @@
   // ---------- 渲染入口 ----------
   function mountArchive(archiveData) {
     DATA = archiveData;
+    buildCrossLinkIndex();
+
     authGate.classList.add("hidden");
     archiveApp.classList.remove("hidden");
     lockBtn.classList.toggle("hidden", !isEncryptedMode);
@@ -526,7 +654,6 @@
     renderChronicle();
     renderTopics();
     renderPeople();
-    renderGlossary();
     switchView("chronicle");
 
     if (!appInitialized) {
@@ -543,7 +670,6 @@
     document.getElementById("topicsGrid").innerHTML = "";
     document.getElementById("booksGrid").innerHTML = "";
     document.getElementById("peopleGrid").innerHTML = "";
-    document.getElementById("glossaryGrid").innerHTML = "";
     archiveApp.classList.add("hidden");
     authGate.classList.remove("hidden");
     authPass.value = "";
@@ -558,11 +684,6 @@
         searchInput.value = "";
         switchView(tab.dataset.view);
       });
-    });
-
-    document.getElementById("brandHome").addEventListener("click", () => {
-      searchInput.value = "";
-      switchView("chronicle");
     });
 
     searchInput.addEventListener("input", (e) => runSearch(e.target.value));
@@ -601,16 +722,16 @@
     lockBtn.addEventListener("click", lockArchive);
   }
 
-  // ---------- 主题与字号（解锁前后均生效） ----------
-  const savedTheme = localStorage.getItem("ph_theme") || "paper";
+  // ---------- 主题与字号 ----------
+  const savedTheme = localStorage.getItem("ph_theme_v2") || "light";
   document.documentElement.setAttribute("data-theme", savedTheme);
-  themeToggle.textContent = savedTheme === "study" ? "纸卷日光" : "书房夜灯";
+  themeToggle.textContent = savedTheme === "dark" ? "浅色" : "深色";
 
   themeToggle.addEventListener("click", () => {
-    const next = document.documentElement.getAttribute("data-theme") === "study" ? "paper" : "study";
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("ph_theme", next);
-    themeToggle.textContent = next === "study" ? "纸卷日光" : "书房夜灯";
+    localStorage.setItem("ph_theme_v2", next);
+    themeToggle.textContent = next === "dark" ? "浅色" : "深色";
   });
 
   const savedSize = localStorage.getItem("ph_size") || "md";
@@ -626,34 +747,18 @@
     });
   });
 
-  // ---------- 外部登录系统对接钩子 ----------
-  // 若你的私人主页已有统一的用户名/密码登录机制，可在登录成功后直接调用：
-  // window.ArchiveAuth.unlock(username, password)
-  async function unlockWithCredentials(username, password) {
-    if (!window.ARCHIVE_DATA_ENC) return false;
-    const decrypted = await decryptArchive(window.ARCHIVE_DATA_ENC, username, password);
-    mountArchive(decrypted);
-    return true;
-  }
-
-  window.ArchiveAuth = {
-    unlock: unlockWithCredentials,
-    lock: lockArchive,
-  };
-
-  // ---------- 门禁表单提交 ----------
+  // ---------- 门禁表单提交 (兼容 v1 独立密码模式) ----------
   authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     authError.classList.add("hidden");
     authSubmit.disabled = true;
     authSubmit.textContent = "正在本地解密…";
-
     try {
-      await unlockWithCredentials(authUser.value, authPass.value);
+      const decrypted = await decryptArchiveV1(window.ARCHIVE_DATA_ENC, authUser.value, authPass.value);
+      mountArchive(decrypted);
     } catch (err) {
       authError.textContent = err.message || "解锁失败，请检查用户名和密码。";
       authError.classList.remove("hidden");
-      authPass.select();
     } finally {
       authSubmit.disabled = false;
       authSubmit.textContent = "解锁档案馆";
@@ -662,14 +767,13 @@
 
   // ---------- 启动分发 ----------
   if (window.ARCHIVE_DATA_ENC && window.ARCHIVE_DATA_ENC.v === 2) {
-    // Vault 统一密钥模式：等待个人主页父页面传入 32 字节 rawKey 自动解密
     isEncryptedMode = false;
     authGate.classList.remove("hidden");
     authForm.classList.add("hidden");
     document.querySelector(".auth-desc").textContent =
       window.parent && window.parent !== window
         ? "正在使用个人主页登录会话自动解密档案馆…"
-        : "此档案馆已绑定个人主页加密密钥，请前往个人主页 /private/login/ 登录后访问。";
+        : "此档案馆已绑定个人主页 Vault 密钥，请通过个人主页 /private/login/ 登录后访问。";
 
     window.addEventListener("message", async (event) => {
       const msg = event.data;
@@ -697,6 +801,6 @@
     authGate.classList.remove("hidden");
     authForm.classList.add("hidden");
     document.querySelector(".auth-desc").innerHTML =
-      "档案馆前端已就绪，但尚未注入正式加密数据包。<br/>请在本地运行 <code>python3 build.py --sync-obsidian --encrypt</code> 输入个人主页 Vault 用户名与密码生成并推送 <code>data.enc.js</code>。";
+      "档案馆前端已就绪，但尚未注入加密数据包。<br/>请在本地运行 <code>python3 build.py --sync-obsidian --encrypt</code> 生成并推送 <code>data.enc.js</code>。";
   }
 })();

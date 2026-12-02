@@ -42,7 +42,9 @@ VAULT_AAD_PASSWORD = b"jonathan-private-v1/password"
 HISTORY_AAD = b"jonathan-private-history-v1"
 
 OBSIDIAN_REPO = "jonathanzhuxh/App_Obsidian_Backup"
-OBSIDIAN_FOLDER = "2-Writing/2.1 Public/私家历史"
+OBSIDIAN_PROJECT_DIR = "3-Project/3.3 Private History"
+OBSIDIAN_RAW_FOLDER = f"{OBSIDIAN_PROJECT_DIR}/raw"
+OBSIDIAN_META_FILE = f"{OBSIDIAN_PROJECT_DIR}/archive_meta.json"
 OBSIDIAN_FILES = [
     "私家历史 编年篇.md",
     "私家历史 专题篇.md",
@@ -236,7 +238,7 @@ def unlock_vault_raw_key(vault: dict, username: str, password: str) -> bytes:
 # ---------------- Obsidian 同步与 Markdown 解析 ----------------
 def sync_from_obsidian():
     ESSAYS_DIR.mkdir(parents=True, exist_ok=True)
-    folder_enc = urllib.parse.quote(OBSIDIAN_FOLDER)
+    folder_enc = urllib.parse.quote(OBSIDIAN_RAW_FOLDER)
     for name in OBSIDIAN_FILES:
         file_enc = urllib.parse.quote(name)
         api_path = f"repos/{OBSIDIAN_REPO}/contents/{folder_enc}/{file_enc}"
@@ -249,6 +251,17 @@ def sync_from_obsidian():
         raw_bytes = base64.b64decode(proc.stdout.strip())
         (ESSAYS_DIR / name).write_bytes(raw_bytes)
         print(f"[SYNC] {name} ({len(raw_bytes):,} bytes)")
+
+    meta_enc = urllib.parse.quote(OBSIDIAN_META_FILE)
+    proc = subprocess.run(
+        ["gh", "api", f"repos/{OBSIDIAN_REPO}/contents/{meta_enc}", "--jq", ".content"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    meta_bytes = base64.b64decode(proc.stdout.strip())
+    (CONTENT_DIR / "archive_meta.json").write_bytes(meta_bytes)
+    print(f"[SYNC] archive_meta.json ({len(meta_bytes):,} bytes)")
 
 
 def strip_frontmatter(text: str) -> str:
@@ -431,7 +444,6 @@ def build_archive_dict():
         },
         "books": standalones,
         "people": meta.get("people", []),
-        "glossary": meta.get("glossary", []),
     }
 
 
