@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-fontsize="md" data-standalone="history" data-page="{{ page.view }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>{{ page.title }} · Private History</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=3">
+</head>
+<body>
+  <section class="auth-gate" id="authGate" aria-label="档案馆身份验证">
+    <div class="auth-card">
+      <h1 class="auth-title">私家历史档案馆</h1>
+      <p class="auth-desc" role="status">正在验证私人领域会话。</p>
+      <a href="/private/login/?next=history">前往私人登录</a>
+    </div>
+  </section>
+
+  <div id="archiveApp" class="hidden">
+    <header class="project-bar">
+      <div class="project-identity">
+        <a class="project-home" href="/private/" aria-label="返回私人主页" title="返回私人主页">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>
+            <path d="M9 21v-7h6v7"/>
+          </svg>
+        </a>
+        <span class="project-brand">Private <b>History</b></span>
+      </div>
+      <nav aria-label="档案馆工具">
+        {% unless page.view == "overview" %}
+        <a href="{{ '/' | relative_url }}">档案总览</a>
+        {% endunless %}
+        <button type="button" id="themeToggle" title="切换浅色或深色主题">深色</button>
+        <button type="button" id="lockBtn" class="hidden">锁定</button>
+      </nav>
+    </header>
+
+    <main class="main-container history-page">
+      {% case page.view %}
+      {% when "overview" %}
+        {% include private-history/overview.html %}
+        {% include private-history/search.html %}
+      {% when "chronicle" %}
+        {% include private-history/chronicle.html %}
+      {% when "topics" %}
+        {% include private-history/topics.html %}
+      {% when "people" %}
+        {% include private-history/people.html %}
+      {% endcase %}
+    </main>
+    {% unless page.view == "overview" %}
+    {% include private-history/reader.html %}
+    {% endunless %}
+  </div>
+  <script defer src="{{ '/data.enc.js' | relative_url }}"></script>
+  <script defer src="{{ '/app.js' | relative_url }}?v=3"></script>
+</body>
+</html>

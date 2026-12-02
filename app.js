@@ -1,6 +1,13 @@
 (function () {
   // ---------- 状态 ----------
   const standalone = document.documentElement.dataset.standalone === "history";
+  const pageView = document.documentElement.dataset.page;
+  const archiveBase = new URL("./", document.currentScript.src);
+  const returnKey = "private-history:return";
+  const recordPages = new Map([
+    ["chronicle", "chronicle"], ["topics", "topics"], ["books", "topics"], ["person", "people"],
+  ]);
+  const recordPattern = /^#record-(chronicle|topics|books|person)-(\d+)$/;
   let standaloneLock = null;
   let DATA = null;
   let isEncryptedMode = false;
@@ -241,11 +248,28 @@
     });
   }
 
+  function navigateToRecord(type, index) {
+    const section = recordPages.get(type);
+    if (!pageView || section === pageView) return false;
+    location.assign(new URL(`${section}/#record-${type}-${index}`, archiveBase));
+    return true;
+  }
+
+  function openLinkedRecord() {
+    const match = location.hash.match(recordPattern);
+    if (!match || recordPages.get(match[1]) !== pageView) return;
+    const [, type, index] = match;
+    if (type === "person") jumpToPerson(Number(index));
+    else openReader(type, Number(index));
+  }
+
   // ---------- 初始化头部与卷首语 ----------
   function initMeta() {
+    document.getElementById("heroEpigraph").textContent = DATA.meta.epigraph ? `“${DATA.meta.epigraph}”` : "";
+    document.getElementById("heroSource").textContent = DATA.meta.epigraphSource ? `—— ${DATA.meta.epigraphSource}` : "";
+    if (pageView) return;
+
     document.getElementById("heroRecipient").textContent = DATA.meta.recipient;
-    document.getElementById("heroEpigraph").textContent = `“${DATA.meta.epigraph}”`;
-    document.getElementById("heroSource").textContent = `—— ${DATA.meta.epigraphSource}`;
     document.getElementById("heroStats").textContent =
       `编年史 ${DATA.meta.chronicleCount} 章 · 专题志 ${DATA.meta.topicCount + (DATA.meta.bookCount || 0)} 篇 · 人物传 ${(DATA.people || []).length} 位 · 共 ${formatChars(DATA.meta.totalChars)}`;
   }
@@ -257,7 +281,11 @@
     const target = document.getElementById(`view-${viewName}`);
     if (target) target.classList.remove("hidden");
 
-    heroSection.classList.toggle("hidden", viewName === "search");
+    if (pageView) {
+      document.getElementById("archiveSections").classList.toggle("hidden", viewName === "search");
+    } else {
+      heroSection.classList.toggle("hidden", viewName === "search");
+    }
 
     navTabs.forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.view === viewName);
@@ -265,14 +293,15 @@
   }
 
   function jumpToPerson(personIdx) {
+    if (navigateToRecord("person", personIdx)) return;
     closeReader();
-    searchInput.value = "";
+    if (searchInput) searchInput.value = "";
     activeRelationFilter = "全部";
     document.querySelectorAll("#peopleFilters .pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.rel === "全部");
     });
     renderPeople();
-    switchView("people");
+    if (!pageView) switchView("people");
 
     const card = document.getElementById(`person-card-${personIdx}`);
     if (card) {
@@ -457,6 +486,7 @@
 
   // ---------- 沉浸式阅读器（含三板块文内互链与底部关联区） ----------
   function openReader(type, index) {
+    if (navigateToRecord(type, index)) return;
     currentReaderType = type;
     currentReaderList =
       type === "chronicle"
@@ -563,7 +593,7 @@
   }
 
   function closeReader() {
-    readerModal.classList.add("hidden");
+    readerModal?.classList.add("hidden");
     document.body.style.overflow = "";
   }
 
@@ -571,7 +601,7 @@
   function runSearch(query) {
     const q = query.trim();
     if (!q) {
-      if (activeView === "search") switchView("chronicle");
+      if (activeView === "search") switchView(pageView || "chronicle");
       return;
     }
 
@@ -621,15 +651,18 @@
     }
 
     const regex = new RegExp(`(${escapeRegex(q)})`, "gi");
+    const highlight = (text) => text.split(regex).map((part, i) =>
+      i % 2 === 0 ? escapeHtml(part) : `<mark>${escapeHtml(part)}</mark>`
+    ).join("");
 
     resultsEl.innerHTML = matches
       .map(
         (m, i) => `
-          <div class="search-item" data-match="${i}">
-            <div class="search-item-meta">${escapeHtml(m.label)} · 命中 ${m.count} 处</div>
-            <h4>${escapeHtml(m.title).replace(regex, "<mark>$1</mark>")}</h4>
-            <p>${escapeHtml(m.snippet).replace(regex, "<mark>$1</mark>")}</p>
-          </div>
+          <button type="button" class="search-item" data-match="${i}">
+            <span class="search-item-meta">${escapeHtml(m.label)} · 命中 ${m.count} 处</span>
+            <span class="search-item-title">${highlight(m.title)}</span>
+            <span class="search-item-snippet">${highlight(m.snippet)}</span>
+          </button>
         `
       )
       .join("");
@@ -652,11 +685,12 @@
     archiveApp.classList.remove("hidden");
     lockBtn.classList.toggle("hidden", !isEncryptedMode);
 
-    initMeta();
-    renderChronicle();
-    renderTopics();
-    renderPeople();
-    switchView("chronicle");
+    if (!pageView || pageView === "overview") initMeta();
+    if (!pageView || pageView === "chronicle") renderChronicle();
+    if (!pageView || pageView === "topics") renderTopics();
+    if (!pageView || pageView === "people") renderPeople();
+    if (!pageView) switchView("chronicle");
+    if (pageView) openLinkedRecord();
 
     if (!appInitialized) {
       bindAppEvents();
@@ -688,13 +722,14 @@
       });
     });
 
-    searchInput.addEventListener("input", (e) => runSearch(e.target.value));
-    clearSearchBtn.addEventListener("click", () => {
+    searchInput?.addEventListener("input", (e) => runSearch(e.target.value));
+    clearSearchBtn?.addEventListener("click", () => {
       searchInput.value = "";
-      switchView("chronicle");
+      switchView(pageView || "chronicle");
+      searchInput.focus();
     });
 
-    document.getElementById("peopleFilters").querySelectorAll(".pill").forEach((btn) => {
+    document.getElementById("peopleFilters")?.querySelectorAll(".pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeRelationFilter = btn.dataset.rel;
         document
@@ -704,18 +739,18 @@
       });
     });
 
-    readerClose.addEventListener("click", closeReader);
-    readerModal.addEventListener("click", (e) => {
+    readerClose?.addEventListener("click", closeReader);
+    readerModal?.addEventListener("click", (e) => {
       if (e.target === readerModal) closeReader();
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !readerModal.classList.contains("hidden")) closeReader();
+      if (e.key === "Escape" && readerModal && !readerModal.classList.contains("hidden")) closeReader();
     });
 
-    prevArticleBtn.addEventListener("click", () => {
+    prevArticleBtn?.addEventListener("click", () => {
       if (currentReaderIndex > 0) openReader(currentReaderType, currentReaderIndex - 1);
     });
-    nextArticleBtn.addEventListener("click", () => {
+    nextArticleBtn?.addEventListener("click", () => {
       if (currentReaderIndex < currentReaderList.length - 1) {
         openReader(currentReaderType, currentReaderIndex + 1);
       }
@@ -738,19 +773,26 @@
 
   const savedSize = localStorage.getItem("ph_size") || "md";
   document.documentElement.setAttribute("data-fontsize", savedSize);
-  fontBtns.forEach((b) => b.classList.toggle("active", b.dataset.size === savedSize));
+  function selectSize(size) {
+    fontBtns.forEach((button) => {
+      const selected = button.dataset.size === size;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+  selectSize(savedSize);
 
   fontBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const size = btn.dataset.size;
       document.documentElement.setAttribute("data-fontsize", size);
       localStorage.setItem("ph_size", size);
-      fontBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      selectSize(size);
     });
   });
 
   // ---------- 门禁表单提交 (兼容 v1 独立密码模式) ----------
-  authForm.addEventListener("submit", async (e) => {
+  authForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     authError.classList.add("hidden");
     authSubmit.disabled = true;
@@ -770,7 +812,7 @@
   // Standalone Pages view uses the same-origin session without sending a key to a frame.
   async function startStandalone() {
     authGate.classList.remove("hidden");
-    authForm.classList.add("hidden");
+    authForm?.classList.add("hidden");
     const description = document.querySelector(".auth-desc");
     let session;
     let timer;
@@ -781,11 +823,13 @@
       ]);
       const conceal = () => {
         clearTimeout(timer);
-        lockArchive();
-        readerScroll.replaceChildren();
-        document.getElementById("heroRecipient").textContent = "";
-        document.getElementById("heroEpigraph").textContent = "";
-        document.getElementById("heroSource").textContent = "";
+        DATA = null;
+        closeReader();
+        readerScroll?.replaceChildren();
+        if (searchInput) searchInput.value = "";
+        archiveApp.classList.add("hidden");
+        archiveApp.replaceChildren();
+        authGate.classList.remove("hidden");
         personAliasMap.clear();
         articleTitleMap.clear();
         currentReaderList = [];
@@ -793,12 +837,22 @@
       };
       standaloneLock = () => {
         clearSession();
+        if (pageView && pageView !== "overview") {
+          const hash = recordPattern.test(location.hash) ? location.hash : "";
+          sessionStorage.setItem(returnKey, pageView + "/" + hash);
+        }
         conceal();
         location.replace(accessPath("history"));
       };
       session = await readSession();
       if (!session || session.expires <= Date.now()) {
         standaloneLock();
+        return;
+      }
+      const pending = sessionStorage.getItem(returnKey);
+      sessionStorage.removeItem(returnKey);
+      if (pageView === "overview" && pending && /^(chronicle|topics|people)\/(?:#record-(?:chronicle|topics|books|person)-\d+)?$/.test(pending)) {
+        location.replace(new URL(pending, archiveBase));
         return;
       }
       const encrypted = window.ARCHIVE_DATA_ENC;

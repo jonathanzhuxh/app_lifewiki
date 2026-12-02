@@ -1,0 +1,39 @@
+<div class="reader-backdrop hidden" id="readerModal" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+      <div class="reader-sheet">
+        <div class="reader-toolbar">
+          <div class="reader-crumb" id="readerCrumb">编年史</div>
+          <div class="reader-toolbar-right">
+            <span class="reader-chars" id="readerChars"></span>
+            <button class="icon-close" id="readerClose" aria-label="关闭阅读">关闭</button>
+          </div>
+        </div>
+
+        <article class="reader-body" id="readerScroll">
+          <header class="reader-header">
+            <div class="reader-years" id="readerYears"></div>
+            <h1 class="reader-title" id="readerTitle"></h1>
+            <div class="reader-location" id="readerLocation"></div>
+            <div class="reader-era-box hidden" id="readerEraBox">
+              <div class="reader-era-label">同时代背景</div>
+              <ul id="readerEraList"></ul>
+            </div>
+            <div class="reader-toc hidden" id="readerToc">
+              <div class="reader-toc-label">章节目录</div>
+              <div class="reader-toc-list" id="readerTocList"></div>
+            </div>
+          </header>
+
+          <div class="reader-content" id="readerContent"></div>
+
+          <section class="reader-mentions hidden" id="readerMentions">
+            <div class="reader-mentions-label">本篇提及人物与关联篇章</div>
+            <div class="ref-links" id="readerMentionsList"></div>
+          </section>
+
+          <footer class="reader-footer">
+            <button class="nav-article-btn" id="prevArticleBtn">← 上一篇</button>
+            <button class="nav-article-btn" id="nextArticleBtn">下一篇 →</button>
+          </footer>
+        </article>
+      </div>
+    </div>
