@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-fontsize="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>私家历史 · 数字档案馆</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 加密门禁层（未解锁时仅展示此层，HTML源码中不含任何正文与私人信息） -->
+  <section class="auth-gate hidden" id="authGate" aria-label="档案馆身份验证">
+    <div class="auth-card">
+      <div class="auth-seal">档</div>
+      <h1 class="auth-title">私家历史档案馆</h1>
+      <p class="auth-desc">此档案已采用 AES-256 端到端静态加密。请输入用户名与密码，在本地浏览器中解密查阅。</p>
+
+      <form class="auth-form" id="authForm" autocomplete="off">
+        <label class="auth-field">
+          <span>用户名</span>
+          <input type="text" id="authUser" name="username" required autocomplete="username" placeholder="请输入用户名" />
+        </label>
+        <label class="auth-field">
+          <span>访问密码</span>
+          <input type="password" id="authPass" name="password" required autocomplete="current-password" placeholder="请输入密码" />
+        </label>
+        <div class="auth-error hidden" id="authError" role="alert"></div>
+        <button type="submit" class="auth-submit" id="authSubmit">解锁档案馆</button>
+      </form>
+
+      <div class="auth-footnote">
+        所有解密运算均在当前浏览器本地完成，密码与正文不会上传至任何服务器。
+      </div>
+    </div>
+  </section>
+
+  <!-- 档案馆主体（加密模式下默认隐藏，解密成功后显示） -->
+  <div id="archiveApp" class="hidden">
+    <!-- 顶部导航栏 -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" id="brandHome" role="button" tabindex="0">
+          <span class="brand-seal" id="brandSeal">史</span>
+          <div class="brand-text">
+            <div class="brand-title" id="siteTitle">私家历史</div>
+            <div class="brand-sub" id="siteSubtitle"></div>
+          </div>
+        </div>
+
+        <nav class="nav-tabs" aria-label="主导航">
+          <button class="nav-tab active" data-view="chronicle">编年双轨</button>
+          <button class="nav-tab" data-view="topics">专题展馆</button>
+          <button class="nav-tab" data-view="index">人物与词典</button>
+        </nav>
+
+        <div class="topbar-tools">
+          <div class="search-box">
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="检索记忆关键词…"
+              aria-label="全文检索"
+            />
+          </div>
+          <div class="font-controls" title="调节阅读字号">
+            <button class="tool-btn" data-size="sm">小</button>
+            <button class="tool-btn active" data-size="md">中</button>
+            <button class="tool-btn" data-size="lg">大</button>
+          </div>
+          <button class="tool-btn theme-toggle" id="themeToggle" title="切换纸卷/深色书房模式">
+            书房夜灯
+          </button>
+          <button class="tool-btn lock-btn hidden" id="lockBtn" title="清空内存并锁定档案">
+            锁定
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 卷首语 Hero -->
+    <section class="hero" id="heroSection">
+      <div class="hero-inner">
+        <div class="hero-badge" id="heroRecipient"></div>
+        <blockquote class="hero-epigraph" id="heroEpigraph"></blockquote>
+        <div class="hero-meta-row">
+          <span class="hero-source" id="heroSource"></span>
+          <span class="hero-stats" id="heroStats"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主内容容器 -->
+    <main class="main-container">
+      <!-- 搜索结果视图 -->
+      <section class="view-section hidden" id="view-search">
+        <div class="section-header">
+          <div>
+            <h2>记忆检索结果</h2>
+            <p class="section-desc" id="searchSummary"></p>
+          </div>
+          <button class="ghost-btn" id="clearSearchBtn">返回浏览</button>
+        </div>
+        <div class="search-results" id="searchResults"></div>
+      </section>
+
+      <!-- 视图 1：编年双轨 -->
+      <section class="view-section" id="view-chronicle">
+        <div class="section-header">
+          <div>
+            <h2>编年双轨 · 大历史 × 个人史</h2>
+            <p class="section-desc">左侧是时代潮汐，右侧是个人坐标；点击任意章节展开完整正文。</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-history"></i>大历史脉络</span>
+            <span class="legend-item"><i class="dot dot-personal"></i>个人编年</span>
+          </div>
+        </div>
+
+        <div class="year-ruler" id="yearRuler"></div>
+        <div class="dual-timeline" id="dualTimeline"></div>
+      </section>
+
+      <!-- 视图 2：专题展馆 -->
+      <section class="view-section hidden" id="view-topics">
+        <div class="section-header">
+          <div>
+            <h2>专题展馆 · 家族、思想与热爱</h2>
+            <p class="section-desc">脱离时间线，以主题纵深保存家族谱系、观念演进、电波、硬件与情感回望。</p>
+          </div>
+        </div>
+        <div class="topics-grid" id="topicsGrid"></div>
+
+        <div class="section-header" style="margin-top: 3.2rem;">
+          <div>
+            <h2>独立别册 · 长篇单行本</h2>
+            <p class="section-desc">收录同系列完整独立长文与纪念篇章，支持长文章节目录快速跳转。</p>
+          </div>
+        </div>
+        <div class="topics-grid" id="booksGrid"></div>
+      </section>
+
+      <!-- 视图 3：人物与时代词典 -->
+      <section class="view-section hidden" id="view-index">
+        <div class="section-header">
+          <div>
+            <h2>人物志 · 生命中的坐标</h2>
+            <p class="section-desc">记录家人、师长与挚友的轮廓，方便未来的孩子认识这段历史里重要的人。</p>
+          </div>
+          <div class="filter-pills" id="peopleFilters">
+            <button class="pill active" data-rel="全部">全部</button>
+            <button class="pill" data-rel="家人">家人</button>
+            <button class="pill" data-rel="挚友">挚友</button>
+            <button class="pill" data-rel="师长">师长</button>
+          </div>
+        </div>
+        <div class="people-grid" id="peopleGrid"></div>
+
+        <div class="section-header" style="margin-top: 4rem;">
+          <div>
+            <h2>时代词典 · 历史语境解码器</h2>
+            <p class="section-desc">那些正在被遗忘或淡化的年代专有名词、历史现场与思想概念。</p>
+          </div>
+        </div>
+        <div class="glossary-grid" id="glossaryGrid"></div>
+      </section>
+    </main>
+
+    <!-- 沉浸式阅读弹窗 -->
+    <div class="reader-backdrop hidden" id="readerModal" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+      <div class="reader-sheet">
+        <div class="reader-toolbar">
+          <div class="reader-crumb" id="readerCrumb">编年篇</div>
+          <div class="reader-toolbar-right">
+            <span class="reader-chars" id="readerChars"></span>
+            <button class="icon-close" id="readerClose" aria-label="关闭阅读">✕ 关闭</button>
+          </div>
+        </div>
+
+        <article class="reader-body" id="readerScroll">
+          <header class="reader-header">
+            <div class="reader-years" id="readerYears"></div>
+            <h1 class="reader-title" id="readerTitle"></h1>
+            <div class="reader-location" id="readerLocation"></div>
+            <div class="reader-era-box hidden" id="readerEraBox">
+              <div class="reader-era-label">同时代大历史切片</div>
+              <ul id="readerEraList"></ul>
+            </div>
+            <div class="reader-toc hidden" id="readerToc">
+              <div class="reader-toc-label">章节目录</div>
+              <div class="reader-toc-list" id="readerTocList"></div>
+            </div>
+          </header>
+
+          <div class="reader-content" id="readerContent"></div>
+
+          <footer class="reader-footer">
+            <button class="nav-article-btn" id="prevArticleBtn">← 上一篇</button>
+            <button class="nav-article-btn" id="nextArticleBtn">下一篇 →</button>
+          </footer>
+        </article>
+      </div>
+    </div>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>私家历史数字档案 · AES-256 静态加密版</span>
+        <span>源文件由本地 Markdown 驱动 · 永久属于个人与家族</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="data.enc.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
