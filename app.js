@@ -40,6 +40,27 @@
     return bytes;
   }
 
+  function b64urlToBytes(val) {
+    const pad = "=".repeat((4 - (val.length % 4)) % 4);
+    return b64ToBytes(val.replaceAll("-", "+").replaceAll("_", "/") + pad);
+  }
+
+  async function decryptWithVaultKey(encPayload, rawKeyInput) {
+    const rawKey = rawKeyInput instanceof Uint8Array ? rawKeyInput : new Uint8Array(rawKeyInput);
+    if (rawKey.length !== 32) throw new Error("无效的 Vault 主密钥");
+    const aesKey = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+    const iv = b64urlToBytes(encPayload.iv);
+    const ct = b64urlToBytes(encPayload.ct);
+    const aad = new TextEncoder().encode(encPayload.aad || "jonathan-private-history-v1");
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+      aesKey,
+      ct
+    );
+    rawKey.fill(0);
+    return JSON.parse(new TextDecoder().decode(plainBuf));
+  }
+
   function concatBytes(...arrays) {
     const total = arrays.reduce((sum, a) => sum + a.length, 0);
     const out = new Uint8Array(total);
@@ -640,7 +661,32 @@
   });
 
   // ---------- 启动分发 ----------
-  if (window.ARCHIVE_DATA_ENC) {
+  if (window.ARCHIVE_DATA_ENC && window.ARCHIVE_DATA_ENC.v === 2) {
+    // Vault 统一密钥模式：等待个人主页父页面传入 32 字节 rawKey 自动解密
+    isEncryptedMode = false;
+    authGate.classList.remove("hidden");
+    authForm.classList.add("hidden");
+    document.querySelector(".auth-desc").textContent =
+      window.parent && window.parent !== window
+        ? "正在使用个人主页登录会话自动解密档案馆…"
+        : "此档案馆已绑定个人主页加密密钥，请前往个人主页 /private/login/ 登录后访问。";
+
+    window.addEventListener("message", async (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== "jonathan-private-history-unlock" || !msg.rawKey) return;
+      try {
+        const decrypted = await decryptWithVaultKey(window.ARCHIVE_DATA_ENC, msg.rawKey);
+        mountArchive(decrypted);
+      } catch (err) {
+        document.querySelector(".auth-desc").textContent =
+          "自动解密失败：" + (err?.message || "Vault 密钥不匹配，请重新用当前 Vault 密码构建加密包。");
+      }
+    });
+
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "jonathan-private-history-ready" }, "*");
+    }
+  } else if (window.ARCHIVE_DATA_ENC) {
     isEncryptedMode = true;
     authGate.classList.remove("hidden");
     authUser.focus();
@@ -651,6 +697,6 @@
     authGate.classList.remove("hidden");
     authForm.classList.add("hidden");
     document.querySelector(".auth-desc").innerHTML =
-      "档案馆前端已就绪，但尚未注入正式加密数据包。<br/>请在本地运行 <code>python3 build.py --sync-obsidian --encrypt</code> 设置你的用户名与密码后推送 <code>data.enc.js</code>。";
+      "档案馆前端已就绪，但尚未注入正式加密数据包。<br/>请在本地运行 <code>python3 build.py --sync-obsidian --encrypt</code> 输入个人主页 Vault 用户名与密码生成并推送 <code>data.enc.js</code>。";
   }
 })();

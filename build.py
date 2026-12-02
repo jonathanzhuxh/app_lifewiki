@@ -1,39 +1,45 @@
 #!/usr/bin/env python3
 """
 私家历史档案构建脚本 (零第三方依赖)
-支持从 GitHub 私有仓库 App_Obsidian_Backup 同步最新 Markdown，
-并生成：
-  1. 加密发布版 (data.enc.js) —— 用于部署到 App_Private_History (Public) 与个人主页
-  2. 离线明文版 (data.js)     —— 仅用于本地硬盘 / Google Drive 冷备份
+与个人主页 jonathanzhuxh.github.io/private/vault.js 100% 共享密钥体系：
+  - 使用你现有的个人主页 vault 用户名与密码，从 vault.json 解出 32 字节主密钥 (rawKey)
+  - 用这把 rawKey 以 AES-256-GCM 加密全部私家历史文稿生成 data.enc.js
+  - 在个人主页 /private/login/ 登录（密码或 Passkey）后，进入 /private/history/ 自动无感解密！
 
 用法：
-  # 从 Obsidian 备份仓库拉取最新文稿并加密打包（推荐，交互式输入用户名和密码）
+  # 同步 Obsidian 全部 6 篇文稿，并用个人主页 vault 用户名/密码加密打包
   python3 build.py --sync-obsidian --encrypt
 
-  # 仅使用本地 content/essays/ 文稿加密打包
+  # 仅使用本地文稿 + 个人主页 vault 用户名/密码加密打包
   python3 build.py --encrypt
 
-  # 生成本地离线明文版（不要提交到公开仓库！）
+  # 生成本地离线明文版 (data.js，仅限本地冷备份，严禁提交到公开仓库)
   python3 build.py --plain
 """
 
 import argparse
 import base64
+import ctypes
+import ctypes.util
 import getpass
 import hashlib
-import hmac
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
 CONTENT_DIR = BASE_DIR / "content"
 ESSAYS_DIR = CONTENT_DIR / "essays"
-PBKDF2_ITERATIONS = 310_000
+
+VAULT_PBKDF2_ITERATIONS = 600_000
+VAULT_AAD_PASSWORD = b"jonathan-private-v1/password"
+HISTORY_AAD = b"jonathan-private-history-v1"
 
 OBSIDIAN_REPO = "jonathanzhuxh/App_Obsidian_Backup"
 OBSIDIAN_FOLDER = "2-Writing/2.1 Public/私家历史"
@@ -45,6 +51,9 @@ OBSIDIAN_FILES = [
     "一位极客的消亡史.md",
     "波短情长.md",
 ]
+
+HOMEPAGE_REPO = "jonathanzhuxh/jonathanzhuxh.github.io"
+LOCAL_VAULT_PATH = BASE_DIR.parent / "jonathanzhuxh.github.io" / "private" / "vault.json"
 
 STANDALONE_META = {
     "时间前进 历史打弯.md": {
@@ -70,6 +79,161 @@ STANDALONE_META = {
 }
 
 
+# ---------------- OpenSSL 1.1+ AES-256-GCM (via Python's bundled libcrypto) ----------------
+def _load_libcrypto():
+    candidates = [
+        os.path.join(os.path.dirname(ssl._ssl.__file__), "..", "..", "libcrypto.1.1.dylib"),
+        os.path.join(os.path.dirname(ssl._ssl.__file__), "..", "..", "libcrypto.3.dylib"),
+        ctypes.util.find_library("crypto"),
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            lib = ctypes.CDLL(path)
+            lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+            lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+            lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
+            lib.EVP_EncryptInit_ex.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+            ]
+            lib.EVP_EncryptUpdate.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
+            ]
+            lib.EVP_EncryptFinal_ex.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
+            ]
+            lib.EVP_DecryptInit_ex.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+            ]
+            lib.EVP_DecryptUpdate.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int
+            ]
+            lib.EVP_DecryptFinal_ex.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
+            ]
+            lib.EVP_CIPHER_CTX_ctrl.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
+            ]
+            return lib
+    raise RuntimeError("未找到支持 AES-256-GCM 的 libcrypto")
+
+
+_LIBCRYPTO = None
+EVP_CTRL_GCM_SET_IVLEN = 0x9
+EVP_CTRL_GCM_GET_TAG = 0x10
+EVP_CTRL_GCM_SET_TAG = 0x11
+
+
+def _lib():
+    global _LIBCRYPTO
+    if _LIBCRYPTO is None:
+        _LIBCRYPTO = _load_libcrypto()
+    return _LIBCRYPTO
+
+
+def aes_gcm_encrypt(key: bytes, iv: bytes, plaintext: bytes, aad: bytes) -> bytes:
+    """Returns ciphertext || 16-byte GCM tag (same layout as Web Crypto API)."""
+    lib = _lib()
+    ctx = lib.EVP_CIPHER_CTX_new()
+    try:
+        assert lib.EVP_EncryptInit_ex(ctx, lib.EVP_aes_256_gcm(), None, None, None) == 1
+        assert lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, len(iv), None) == 1
+        assert lib.EVP_EncryptInit_ex(ctx, None, None, key, iv) == 1
+
+        out_len = ctypes.c_int(0)
+        if aad:
+            assert lib.EVP_EncryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad)) == 1
+
+        out_buf = ctypes.create_string_buffer(len(plaintext) + 16)
+        assert lib.EVP_EncryptUpdate(ctx, out_buf, ctypes.byref(out_len), plaintext, len(plaintext)) == 1
+        total = out_len.value
+
+        final_buf = ctypes.create_string_buffer(16)
+        final_len = ctypes.c_int(0)
+        assert lib.EVP_EncryptFinal_ex(ctx, final_buf, ctypes.byref(final_len)) == 1
+
+        tag_buf = ctypes.create_string_buffer(16)
+        assert lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag_buf) == 1
+
+        return out_buf.raw[:total] + final_buf.raw[: final_len.value] + tag_buf.raw[:16]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
+
+
+def aes_gcm_decrypt(key: bytes, iv: bytes, ciphertext_with_tag: bytes, aad: bytes) -> bytes:
+    """Decrypts Web Crypto API layout (ciphertext || 16-byte GCM tag)."""
+    if len(ciphertext_with_tag) < 16:
+        raise ValueError("Invalid GCM ciphertext")
+    ct = ciphertext_with_tag[:-16]
+    tag = ciphertext_with_tag[-16:]
+
+    lib = _lib()
+    ctx = lib.EVP_CIPHER_CTX_new()
+    try:
+        assert lib.EVP_DecryptInit_ex(ctx, lib.EVP_aes_256_gcm(), None, None, None) == 1
+        assert lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, len(iv), None) == 1
+        assert lib.EVP_DecryptInit_ex(ctx, None, None, key, iv) == 1
+
+        out_len = ctypes.c_int(0)
+        if aad:
+            assert lib.EVP_DecryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad)) == 1
+
+        out_buf = ctypes.create_string_buffer(len(ct) + 16)
+        assert lib.EVP_DecryptUpdate(ctx, out_buf, ctypes.byref(out_len), ct, len(ct)) == 1
+        total = out_len.value
+
+        tag_buf = ctypes.create_string_buffer(tag, 16)
+        assert lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, tag_buf) == 1
+
+        final_buf = ctypes.create_string_buffer(16)
+        final_len = ctypes.c_int(0)
+        if lib.EVP_DecryptFinal_ex(ctx, final_buf, ctypes.byref(final_len)) != 1:
+            raise ValueError("用户名或密码错误（无法解开个人主页 vault.json）")
+
+        return out_buf.raw[:total] + final_buf.raw[: final_len.value]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
+
+
+def b64url_decode(val: str) -> bytes:
+    pad = "=" * ((4 - len(val) % 4) % 4)
+    return base64.urlsafe_b64decode(val + pad)
+
+
+def b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def load_vault_json(vault_path: Path = None) -> dict:
+    if vault_path and vault_path.exists():
+        return json.loads(vault_path.read_text(encoding="utf-8"))
+    if LOCAL_VAULT_PATH.exists():
+        return json.loads(LOCAL_VAULT_PATH.read_text(encoding="utf-8"))
+    proc = subprocess.run(
+        ["gh", "api", f"repos/{HOMEPAGE_REPO}/contents/private/vault.json", "--jq", ".content"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(base64.b64decode(proc.stdout.strip()).decode("utf-8"))
+
+
+def unlock_vault_raw_key(vault: dict, username: str, password: str) -> bytes:
+    """100% matches jonathanzhuxh.github.io/private/vault.js passwordKey + open()."""
+    norm_user = unicodedata.normalize("NFC", username).strip()
+    # JS JSON.stringify([norm_user, password]) uses no spaces after comma
+    material = json.dumps([norm_user, password], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    salt = b64url_decode(vault["password"]["salt"])
+    pw_key = hashlib.pbkdf2_hmac("sha256", material, salt, VAULT_PBKDF2_ITERATIONS, dklen=32)
+
+    iv = b64url_decode(vault["password"]["box"]["iv"])
+    ct = b64url_decode(vault["password"]["box"]["ciphertext"])
+    raw_key = aes_gcm_decrypt(pw_key, iv, ct, VAULT_AAD_PASSWORD)
+    if len(raw_key) != 32:
+        raise ValueError("Invalid vault rawKey length")
+    return raw_key
+
+
+# ---------------- Obsidian 同步与 Markdown 解析 ----------------
 def sync_from_obsidian():
     ESSAYS_DIR.mkdir(parents=True, exist_ok=True)
     folder_enc = urllib.parse.quote(OBSIDIAN_FOLDER)
@@ -134,10 +298,6 @@ def parse_markdown_sections(md_path: Path):
 
 
 def parse_standalone_book(md_path: Path, idx: int):
-    """
-    解析独立单行本/别册（支持无二级标题的散文，或含多个 ## 章节的长篇游记）。
-    返回 blocks 列表：[{ type: 'h2'|'p', text: '...' }]，以及章节索引与纯段落数组。
-    """
     raw = md_path.read_text(encoding="utf-8")
     body = strip_frontmatter(raw)
 
@@ -146,7 +306,6 @@ def parse_standalone_book(md_path: Path, idx: int):
     if title_match:
         body = body[title_match.end():].strip()
 
-    # 剥离末尾的 "## 同系列文章"
     related_match = re.search(r"^##\s+同系列文章\b.*$", body, re.MULTILINE | re.DOTALL)
     if related_match:
         body = body[: related_match.start()].strip()
@@ -233,7 +392,6 @@ def build_archive_dict():
             }
         )
 
-    # 解析独立别册（4 篇）
     standalones = []
     for idx, fname in enumerate(
         ["时间前进 历史打弯.md", "豆腐的故事.md", "一位极客的消亡史.md", "波短情长.md"]
@@ -277,60 +435,25 @@ def build_archive_dict():
     }
 
 
-def encrypt_payload(plaintext_bytes: bytes, username: str, password: str) -> dict:
-    """
-    Encrypt-then-MAC:
-    - PBKDF2-HMAC-SHA256 (310,000 iterations) -> 64 bytes (32B AES-256 key + 32B HMAC key)
-    - AES-256-CBC via system OpenSSL
-    - HMAC-SHA256 over (salt || iv || ciphertext)
-    """
-    passphrase = f"{username.strip()}::{password}".encode("utf-8")
-    salt = os.urandom(16)
-    iv = os.urandom(16)
-
-    key_material = hashlib.pbkdf2_hmac(
-        "sha256", passphrase, salt, PBKDF2_ITERATIONS, dklen=64
-    )
-    enc_key = key_material[:32]
-    mac_key = key_material[32:]
-
-    proc = subprocess.run(
-        [
-            "openssl",
-            "enc",
-            "-aes-256-cbc",
-            "-K",
-            enc_key.hex(),
-            "-iv",
-            iv.hex(),
-            "-nosalt",
-        ],
-        input=plaintext_bytes,
-        capture_output=True,
-        check=True,
-    )
-    ciphertext = proc.stdout
-    mac = hmac.new(mac_key, salt + iv + ciphertext, hashlib.sha256).digest()
-
+def encrypt_with_vault_key(plaintext_bytes: bytes, raw_key: bytes) -> dict:
+    iv = os.urandom(12)
+    ct_with_tag = aes_gcm_encrypt(raw_key, iv, plaintext_bytes, HISTORY_AAD)
     return {
-        "v": 1,
-        "alg": "PBKDF2-HMAC-SHA256+AES-256-CBC+HMAC-SHA256",
-        "iter": PBKDF2_ITERATIONS,
-        "salt": base64.b64encode(salt).decode("ascii"),
-        "iv": base64.b64encode(iv).decode("ascii"),
-        "mac": base64.b64encode(mac).decode("ascii"),
-        "ct": base64.b64encode(ciphertext).decode("ascii"),
+        "v": 2,
+        "alg": "VAULT-RAWKEY+AES-256-GCM",
+        "aad": HISTORY_AAD.decode("ascii"),
+        "iv": b64url_encode(iv),
+        "ct": b64url_encode(ct_with_tag),
     }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="构建私家历史数字档案馆")
+    parser = argparse.ArgumentParser(description="构建私家历史数字档案馆（复用个人主页 vault 密钥）")
     parser.add_argument("--sync-obsidian", action="store_true", help="先从 App_Obsidian_Backup 拉取最新文稿")
+    parser.add_argument("--vault", type=Path, help="指定 vault.json 路径（默认自动读取个人主页仓库）")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--encrypt", action="store_true", help="生成 AES-256 加密发布版 (data.enc.js)")
-    mode.add_argument("--plain", action="store_true", help="生成离线明文版 (data.js，仅限本地备份)")
-    parser.add_argument("--user", help="加密解锁用户名（也可通过环境变量 ARCHIVE_USER 传入）")
-    parser.add_argument("--password", help="加密解锁密码（也可通过环境变量 ARCHIVE_PASS 传入）")
+    mode.add_argument("--encrypt", action="store_true", help="用个人主页 vault 密钥加密生成 data.enc.js")
+    mode.add_argument("--plain", action="store_true", help="生成离线明文版 data.js（仅限本地备份）")
     args = parser.parse_args()
 
     if args.sync_obsidian:
@@ -354,25 +477,26 @@ def main():
         print(f"[PLAIN] Built {out_path}: {stats}")
         return
 
-    username = args.user or os.environ.get("ARCHIVE_USER")
-    password = args.password or os.environ.get("ARCHIVE_PASS")
-
-    if not username:
-        username = input("请输入档案馆解锁用户名: ").strip()
-    if not password:
-        password = getpass.getpass("请输入档案馆解锁密码: ")
-
+    vault = load_vault_json(args.vault)
+    username = input("请输入个人主页 Vault 用户名: ").strip()
+    password = getpass.getpass("请输入个人主页 Vault 密码: ")
     if not username or not password:
         print("错误：用户名和密码均不能为空。", file=sys.stderr)
         sys.exit(1)
 
+    try:
+        raw_key = unlock_vault_raw_key(vault, username, password)
+    except Exception as exc:
+        print(f"验证失败：{exc}", file=sys.stderr)
+        sys.exit(1)
+
     plaintext = json.dumps(archive_data, ensure_ascii=False).encode("utf-8")
-    encrypted = encrypt_payload(plaintext, username, password)
+    encrypted = encrypt_with_vault_key(plaintext, raw_key)
 
     out_path = BASE_DIR / "data.enc.js"
     js_content = (
-        "// AES-256-CBC + HMAC-SHA256 encrypted archive payload.\n"
-        "// Safe to host on GitHub Pages; requires username + password to decrypt in browser.\n"
+        "// AES-256-GCM encrypted with homepage vault content key.\n"
+        "// Automatically unlocked after signing in at /private/login/ (password or passkey).\n"
         f"window.ARCHIVE_DATA_ENC = {json.dumps(encrypted, ensure_ascii=True, indent=2)};\n"
     )
     out_path.write_text(js_content, encoding="utf-8")
@@ -380,9 +504,8 @@ def main():
     plain_path = BASE_DIR / "data.js"
     if plain_path.exists():
         plain_path.unlink()
-        print("已自动移除本地明文 data.js，防止误提交到公开仓库。")
 
-    print(f"[ENCRYPTED] Built {out_path} (PBKDF2 {PBKDF2_ITERATIONS} iters + AES-256-CBC + HMAC-SHA256): {stats}")
+    print(f"[ENCRYPTED · VAULT KEY] Built {out_path}: {stats}")
 
 
 if __name__ == "__main__":
