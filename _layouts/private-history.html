@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>{{ page.title }} · Private History</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=3">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=4">
 </head>
 <body>
   <section class="auth-gate" id="authGate" aria-label="档案馆身份验证">
@@ -34,7 +34,11 @@
         {% unless page.view == "overview" %}
         <a href="{{ '/' | relative_url }}">档案总览</a>
         {% endunless %}
-        <button type="button" id="themeToggle" title="切换浅色或深色主题">深色</button>
+        <div class="font-controls" role="group" aria-label="阅读字号" title="调节阅读字号">
+          <button type="button" class="tool-btn" data-size="sm" aria-pressed="false">小</button>
+          <button type="button" class="tool-btn active" data-size="md" aria-pressed="true">中</button>
+          <button type="button" class="tool-btn" data-size="lg" aria-pressed="false">大</button>
+        </div>
         <button type="button" id="lockBtn" class="hidden">锁定</button>
       </nav>
     </header>
@@ -57,6 +61,6 @@
     {% endunless %}
   </div>
   <script defer src="{{ '/data.enc.js' | relative_url }}"></script>
-  <script defer src="{{ '/app.js' | relative_url }}?v=3"></script>
+  <script defer src="{{ '/app.js' | relative_url }}?v=4"></script>
 </body>
 </html>

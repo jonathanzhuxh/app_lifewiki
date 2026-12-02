@@ -145,6 +145,84 @@
     return n >= 10000 ? `${(n / 10000).toFixed(2)} 万字` : `${n.toLocaleString()} 字`;
   }
 
+  // ---------- 统一专题志（合并独立别册并自动去重，保留更完整版本） ----------
+  function cleanTitleKey(title) {
+    return String(title || "")
+      .replace(/^\d+[\.\、\s]+/, "")
+      .replace(/[《》「」『』（）()·\s]/g, "")
+      .toLowerCase();
+  }
+
+  function hasTextOverlap(shorterParas, longerText) {
+    if (!shorterParas || !shorterParas.length || !longerText) return false;
+    const joined = shorterParas.join("").replace(/\s+/g, "");
+    if (joined.length < 40) return false;
+    const step = Math.max(18, Math.floor(joined.length / 36));
+    let hits = 0;
+    let total = 0;
+    for (let i = 0; i + 14 <= joined.length; i += step) {
+      total++;
+      if (longerText.includes(joined.slice(i, i + 14))) hits++;
+      if (hits >= 3) return true;
+    }
+    return total > 0 && hits >= 2 && hits / total >= 0.2;
+  }
+
+  function isDuplicateTopic(essay, book) {
+    const a = cleanTitleKey(essay.title);
+    const b = cleanTitleKey(book.title);
+    if (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))) return true;
+    const pairPatterns = [
+      [/极客|数码|硬件/, /极客|数码|硬件/],
+      [/波短情长|短波|广播|电波/, /波短情长|短波|广播|电波/],
+    ];
+    if (pairPatterns.some(([pa, pb]) => pa.test(a) && pb.test(b))) return true;
+    const bookText = (book.paragraphs || []).join("").replace(/\s+/g, "");
+    const essayText = (essay.paragraphs || []).join("").replace(/\s+/g, "");
+    return essayText.length <= bookText.length
+      ? hasTextOverlap(essay.paragraphs, bookText)
+      : hasTextOverlap(book.paragraphs, essayText);
+  }
+
+  function normalizeArchiveData(archiveData) {
+    if (!archiveData || archiveData._normalized) return archiveData;
+    const essays = Array.isArray(archiveData.topics?.essays) ? [...archiveData.topics.essays] : [];
+    const books = Array.isArray(archiveData.books) ? [...archiveData.books] : [];
+
+    if (books.length > 0) {
+      const usedBooks = new Set();
+      const unified = essays.map((es) => {
+        const dupIdx = books.findIndex((bk, idx) => !usedBooks.has(idx) && isDuplicateTopic(es, bk));
+        if (dupIdx !== -1) {
+          usedBooks.add(dupIdx);
+          const bk = books[dupIdx];
+          return (bk.charCount || 0) >= (es.charCount || 0) ? bk : es;
+        }
+        return es;
+      });
+      books.forEach((bk, idx) => {
+        if (!usedBooks.has(idx)) unified.push(bk);
+      });
+      archiveData.topics = archiveData.topics || { title: "专题志", essays: [] };
+      archiveData.topics.essays = unified;
+      archiveData.books = [];
+    }
+
+    const chapters = archiveData.chronicle?.chapters || [];
+    const unifiedTopics = archiveData.topics?.essays || [];
+    const totalChars =
+      chapters.reduce((s, c) => s + (c.charCount || 0), 0) +
+      unifiedTopics.reduce((s, t) => s + (t.charCount || 0), 0);
+
+    archiveData.meta = archiveData.meta || {};
+    archiveData.meta.chronicleCount = chapters.length;
+    archiveData.meta.topicCount = unifiedTopics.length;
+    archiveData.meta.bookCount = 0;
+    archiveData.meta.totalChars = totalChars;
+    archiveData._normalized = true;
+    return archiveData;
+  }
+
   // ---------- 构建三板块互链索引 ----------
   function buildCrossLinkIndex() {
     personAliasMap = new Map();
@@ -164,15 +242,15 @@
       });
     });
 
-    // 2. 注册文章标题（专题志 & 独立别册）
+    // 2. 注册文章标题（统一专题志）
     (DATA.topics.essays || []).forEach((es, idx) => {
       articleTitleMap.set(es.title, { type: "topics", index: idx });
+      articleTitleMap.set(`《${es.title}》`, { type: "topics", index: idx });
       const clean = es.title.replace(/^\d+\.\s*/, "");
-      if (clean.length >= 2) articleTitleMap.set(clean, { type: "topics", index: idx });
-    });
-    (DATA.books || []).forEach((bk, idx) => {
-      articleTitleMap.set(bk.title, { type: "books", index: idx });
-      articleTitleMap.set(`《${bk.title}》`, { type: "books", index: idx });
+      if (clean.length >= 2) {
+        articleTitleMap.set(clean, { type: "topics", index: idx });
+        articleTitleMap.set(`《${clean}》`, { type: "topics", index: idx });
+      }
     });
 
     // 3. 合并按长度降序生成单次扫描正则（优先匹配长词，避免短词截断）
@@ -189,7 +267,6 @@
     const allDocs = [
       ...DATA.chronicle.chapters.map((c, idx) => ({ type: "chronicle", idx, title: c.title, text: c.paragraphs.join("\n") })),
       ...DATA.topics.essays.map((e, idx) => ({ type: "topics", idx, title: e.title, text: e.paragraphs.join("\n") })),
-      ...(DATA.books || []).map((b, idx) => ({ type: "books", idx, title: b.title, text: b.paragraphs.join("\n") })),
     ];
 
     (DATA.people || []).forEach((p, idx) => {
@@ -234,10 +311,9 @@
       if (articleTitleMap.has(match)) {
         const target = articleTitleMap.get(match);
         // 避免文章内自己链接自己
-        const targetObj =
-          target.type === "books" ? DATA.books[target.index] : DATA.topics.essays[target.index];
-        if (targetObj && targetObj.title === currentTitle) return match;
-        return `<button type="button" class="inline-link article-link" data-link-type="${target.type}" data-link-idx="${target.index}" title="跳转至《${escapeHtml(targetObj.title)}》">${match}</button>`;
+        const targetObj = DATA.topics.essays[target.index];
+        if (!targetObj || targetObj.title === currentTitle) return match;
+        return `<button type="button" class="inline-link article-link" data-link-type="topics" data-link-idx="${target.index}" title="跳转至《${escapeHtml(targetObj.title)}》">${match}</button>`;
       }
       if (personAliasMap.has(match)) {
         const pIdx = personAliasMap.get(match);
@@ -249,29 +325,58 @@
   }
 
   function navigateToRecord(type, index) {
-    const section = recordPages.get(type);
+    const normalizedType = type === "books" ? "topics" : type;
+    const section = recordPages.get(normalizedType);
     if (!pageView || section === pageView) return false;
-    location.assign(new URL(`${section}/#record-${type}-${index}`, archiveBase));
+    location.assign(new URL(`${section}/#record-${normalizedType}-${index}`, archiveBase));
     return true;
   }
 
   function openLinkedRecord() {
     const match = location.hash.match(recordPattern);
     if (!match || recordPages.get(match[1]) !== pageView) return;
-    const [, type, index] = match;
+    const [, rawType, index] = match;
+    const type = rawType === "books" ? "topics" : rawType;
     if (type === "person") jumpToPerson(Number(index));
     else openReader(type, Number(index));
   }
 
   // ---------- 初始化头部与卷首语 ----------
   function initMeta() {
-    document.getElementById("heroEpigraph").textContent = DATA.meta.epigraph ? `“${DATA.meta.epigraph}”` : "";
-    document.getElementById("heroSource").textContent = DATA.meta.epigraphSource ? `—— ${DATA.meta.epigraphSource}` : "";
-    if (pageView) return;
+    const epigraphEl = document.getElementById("heroEpigraph");
+    const sourceEl = document.getElementById("heroSource");
+    const recipientEl = document.getElementById("heroRecipient");
+    const subtitleEl = document.getElementById("heroSubtitle");
+    const statsEl = document.getElementById("heroStats");
 
-    document.getElementById("heroRecipient").textContent = DATA.meta.recipient;
-    document.getElementById("heroStats").textContent =
-      `编年史 ${DATA.meta.chronicleCount} 章 · 专题志 ${DATA.meta.topicCount + (DATA.meta.bookCount || 0)} 篇 · 人物传 ${(DATA.people || []).length} 位 · 共 ${formatChars(DATA.meta.totalChars)}`;
+    if (epigraphEl) epigraphEl.textContent = DATA.meta.epigraph ? `“${DATA.meta.epigraph}”` : "";
+    if (sourceEl) sourceEl.textContent = DATA.meta.epigraphSource ? `—— ${DATA.meta.epigraphSource}` : "";
+    if (recipientEl) recipientEl.textContent = DATA.meta.recipient || "";
+    if (subtitleEl) subtitleEl.textContent = DATA.meta.subtitle || "";
+
+    const chapters = DATA.chronicle?.chapters || [];
+    const topics = DATA.topics?.essays || [];
+    const people = DATA.people || [];
+    const chronicleChars = chapters.reduce((s, c) => s + (c.charCount || 0), 0);
+    const topicChars = topics.reduce((s, t) => s + (t.charCount || 0), 0);
+
+    if (statsEl) {
+      statsEl.textContent =
+        `编年史 ${chapters.length} 章 · 专题志 ${topics.length} 篇 · 人物传 ${people.length} 位 · 共 ${formatChars(DATA.meta.totalChars)}`;
+    }
+
+    const statChronicle = document.getElementById("statChronicle");
+    if (statChronicle) {
+      statChronicle.textContent = `${chapters.length} 章 · ${formatChars(chronicleChars)}`;
+    }
+    const statTopics = document.getElementById("statTopics");
+    if (statTopics) {
+      statTopics.textContent = `${topics.length} 篇 · ${formatChars(topicChars)}`;
+    }
+    const statPeople = document.getElementById("statPeople");
+    if (statPeople) {
+      statPeople.textContent = `${people.length} 位重要人物`;
+    }
   }
 
   // ---------- 视图切换 ----------
@@ -381,17 +486,18 @@
   // ---------- 板块 2：专题志 ----------
   function renderTopics() {
     const grid = document.getElementById("topicsGrid");
+    if (!grid) return;
     grid.innerHTML = DATA.topics.essays
       .map(
         (es, idx) => `
           <div class="topic-card" data-idx="${idx}" role="button" tabindex="0">
             <div class="card-body">
-              <span class="card-tag">${escapeHtml(es.category)}</span>
+              <span class="card-tag">${escapeHtml(es.category || "专题")}</span>
               <h3>${escapeHtml(es.title)}</h3>
-              <p class="topic-tagline">${escapeHtml(es.tagline)}</p>
+              <p class="topic-tagline">${escapeHtml(es.tagline || "")}</p>
             </div>
             <div class="card-footer">
-              <span>${formatChars(es.charCount)}</span>
+              <span>${formatChars(es.charCount)}${es.toc && es.toc.length ? ` · ${es.toc.length} 章` : ""}</span>
               <span class="read-more-link">阅读 →</span>
             </div>
           </div>
@@ -411,35 +517,7 @@
     });
 
     const booksGrid = document.getElementById("booksGrid");
-    const books = DATA.books || [];
-    booksGrid.innerHTML = books
-      .map(
-        (bk, idx) => `
-          <div class="topic-card" data-book-idx="${idx}" role="button" tabindex="0">
-            <div class="card-body">
-              <span class="card-tag book">${escapeHtml(bk.category)}</span>
-              <h3>${escapeHtml(bk.title)}</h3>
-              <p class="topic-tagline">${escapeHtml(bk.tagline)}</p>
-            </div>
-            <div class="card-footer">
-              <span>${formatChars(bk.charCount)}${bk.toc && bk.toc.length ? ` · ${bk.toc.length} 章` : ""}</span>
-              <span class="read-more-link">展开单行本 →</span>
-            </div>
-          </div>
-        `
-      )
-      .join("");
-
-    booksGrid.querySelectorAll(".topic-card").forEach((card) => {
-      const open = () => openReader("books", Number(card.dataset.bookIdx));
-      card.addEventListener("click", open);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          open();
-        }
-      });
-    });
+    if (booksGrid) booksGrid.innerHTML = "";
   }
 
   // ---------- 板块 3：人物传 ----------
@@ -678,7 +756,7 @@
 
   // ---------- 渲染入口 ----------
   function mountArchive(archiveData) {
-    DATA = archiveData;
+    DATA = normalizeArchiveData(archiveData);
     buildCrossLinkIndex();
 
     authGate.classList.add("hidden");
@@ -701,23 +779,27 @@
   function lockArchive() {
     DATA = null;
     closeReader();
-    searchInput.value = "";
-    document.getElementById("dualTimeline").innerHTML = "";
-    document.getElementById("topicsGrid").innerHTML = "";
-    document.getElementById("booksGrid").innerHTML = "";
-    document.getElementById("peopleGrid").innerHTML = "";
+    if (searchInput) searchInput.value = "";
+    const dualTimeline = document.getElementById("dualTimeline");
+    if (dualTimeline) dualTimeline.innerHTML = "";
+    const topicsGrid = document.getElementById("topicsGrid");
+    if (topicsGrid) topicsGrid.innerHTML = "";
+    const booksGrid = document.getElementById("booksGrid");
+    if (booksGrid) booksGrid.innerHTML = "";
+    const peopleGrid = document.getElementById("peopleGrid");
+    if (peopleGrid) peopleGrid.innerHTML = "";
     archiveApp.classList.add("hidden");
     authGate.classList.remove("hidden");
-    authPass.value = "";
-    authError.classList.add("hidden");
-    authUser.focus();
+    if (authPass) authPass.value = "";
+    authError?.classList.add("hidden");
+    authUser?.focus();
   }
 
   // ---------- 绑定交互事件 ----------
   function bindAppEvents() {
     navTabs.forEach((tab) => {
       tab.addEventListener("click", () => {
-        searchInput.value = "";
+        if (searchInput) searchInput.value = "";
         switchView(tab.dataset.view);
       });
     });
@@ -756,20 +838,24 @@
       }
     });
 
-    lockBtn.addEventListener("click", () => standaloneLock ? standaloneLock() : lockArchive());
+    lockBtn?.addEventListener("click", () => standaloneLock ? standaloneLock() : lockArchive());
   }
 
   // ---------- 主题与字号 ----------
-  const savedTheme = localStorage.getItem("ph_theme_v2") || "light";
-  document.documentElement.setAttribute("data-theme", savedTheme);
-  themeToggle.textContent = savedTheme === "dark" ? "浅色" : "深色";
+  if (themeToggle) {
+    const savedTheme = localStorage.getItem("ph_theme_v2") || "light";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    themeToggle.textContent = savedTheme === "dark" ? "浅色" : "深色";
 
-  themeToggle.addEventListener("click", () => {
-    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("ph_theme_v2", next);
-    themeToggle.textContent = next === "dark" ? "浅色" : "深色";
-  });
+    themeToggle.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("ph_theme_v2", next);
+      themeToggle.textContent = next === "dark" ? "浅色" : "深色";
+    });
+  } else {
+    document.documentElement.setAttribute("data-theme", "light");
+  }
 
   const savedSize = localStorage.getItem("ph_size") || "md";
   document.documentElement.setAttribute("data-fontsize", savedSize);
