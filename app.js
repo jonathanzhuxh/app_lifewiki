@@ -1,6 +1,5 @@
 (function () {
   // ---------- 状态 ----------
-  const standalone = document.documentElement.dataset.standalone === "history";
   const pageView = document.documentElement.dataset.page;
   const archiveBase = new URL("./", document.currentScript.src);
   const returnKey = "private-history:return";
@@ -10,7 +9,6 @@
   const recordPattern = /^#record-(chronicle|topics|books|person)-(\d+)$/;
   let standaloneLock = null;
   let DATA = null;
-  let isEncryptedMode = false;
   let appInitialized = false;
   let activeView = "chronicle";
   let activeRelationFilter = "全部";
@@ -25,11 +23,6 @@
 
   // ---------- DOM 引用 ----------
   const authGate = document.getElementById("authGate");
-  const authForm = document.getElementById("authForm");
-  const authUser = document.getElementById("authUser");
-  const authPass = document.getElementById("authPass");
-  const authError = document.getElementById("authError");
-  const authSubmit = document.getElementById("authSubmit");
   const archiveApp = document.getElementById("archiveApp");
   const lockBtn = document.getElementById("lockBtn");
 
@@ -688,7 +681,7 @@
 
     authGate.classList.add("hidden");
     archiveApp.classList.remove("hidden");
-    lockBtn.classList.toggle("hidden", !isEncryptedMode);
+    lockBtn.classList.remove("hidden");
 
     if (!pageView || pageView === "overview") initMeta();
     if (!pageView || pageView === "chronicle") renderChronicle();
@@ -701,25 +694,6 @@
       bindAppEvents();
       appInitialized = true;
     }
-  }
-
-  function lockArchive() {
-    DATA = null;
-    closeReader();
-    if (searchInput) searchInput.value = "";
-    const dualTimeline = document.getElementById("dualTimeline");
-    if (dualTimeline) dualTimeline.innerHTML = "";
-    const topicsGrid = document.getElementById("topicsGrid");
-    if (topicsGrid) topicsGrid.innerHTML = "";
-    const booksGrid = document.getElementById("booksGrid");
-    if (booksGrid) booksGrid.innerHTML = "";
-    const peopleGrid = document.getElementById("peopleGrid");
-    if (peopleGrid) peopleGrid.innerHTML = "";
-    archiveApp.classList.add("hidden");
-    authGate.classList.remove("hidden");
-    if (authPass) authPass.value = "";
-    authError?.classList.add("hidden");
-    authUser?.focus();
   }
 
   // ---------- 绑定交互事件 ----------
@@ -765,7 +739,7 @@
       }
     });
 
-    lockBtn?.addEventListener("click", () => standaloneLock ? standaloneLock() : lockArchive());
+    lockBtn?.addEventListener("click", () => standaloneLock?.());
   }
 
   // ---------- 主题与字号 ----------
@@ -807,14 +781,13 @@
   // Standalone Pages view uses the same-origin session without sending a key to a frame.
   async function startStandalone() {
     authGate.classList.remove("hidden");
-    authForm?.classList.add("hidden");
     const description = document.querySelector(".auth-desc");
     let session;
     let timer;
     try {
       const [{ readSession, clearSession }, { accessPath }] = await Promise.all([
         import("/private/session.js?v=1"),
-        import("/private/routes.js?v=8"),
+        import("/private/routes.js?v=9"),
       ]);
       const conceal = () => {
         clearTimeout(timer);
@@ -866,7 +839,6 @@
       window.addEventListener("pageshow", event => {
         if (event.persisted) location.reload();
       });
-      isEncryptedMode = true;
       mountArchive(archive);
       timer = setTimeout(standaloneLock, Math.max(0, session.expires - Date.now()));
     } catch {
@@ -876,16 +848,5 @@
     }
   }
 
-  if (standalone) {
-    startStandalone();
-    return;
-  }
-
-  // ---------- 启动 ----------
-  // 本应用仅通过私人领域会话解锁；不再接受口令直输或跨窗口 postMessage 传递密钥。
-  authGate.classList.remove("hidden");
-  authForm?.classList.add("hidden");
-  document.querySelector(".auth-desc").textContent =
-    "请通过个人主页 /private/login/ 登录后访问。";
-
+  startStandalone();
 })();
