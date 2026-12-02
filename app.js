@@ -46,86 +46,13 @@
   const prevArticleBtn = document.getElementById("prevArticleBtn");
   const nextArticleBtn = document.getElementById("nextArticleBtn");
 
-  // ---------- 加密解密（Web Crypto API） ----------
-  function b64ToBytes(b64) {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
-  }
-
-  function b64urlToBytes(val) {
-    const pad = "=".repeat((4 - (val.length % 4)) % 4);
-    return b64ToBytes(val.replaceAll("-", "+").replaceAll("_", "/") + pad);
-  }
-
-  async function decryptWithVaultKey(encPayload, rawKeyInput) {
-    const rawKey = rawKeyInput instanceof Uint8Array ? rawKeyInput : new Uint8Array(rawKeyInput);
-    if (rawKey.length !== 32) throw new Error("无效的 Vault 主密钥");
-    const aesKey = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
-    const iv = b64urlToBytes(encPayload.iv);
-    const ct = b64urlToBytes(encPayload.ct);
-    const aad = new TextEncoder().encode(encPayload.aad || "jonathan-private-history-v1");
-    const plainBuf = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
-      aesKey,
-      ct
-    );
-    rawKey.fill(0);
-    return JSON.parse(new TextDecoder().decode(plainBuf));
-  }
-
-  function concatBytes(...arrays) {
-    const total = arrays.reduce((sum, a) => sum + a.length, 0);
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const a of arrays) {
-      out.set(a, offset);
-      offset += a.length;
-    }
-    return out;
-  }
-
-  function timingSafeEqual(a, b) {
-    if (a.length !== b.length) return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-    return diff === 0;
-  }
-
-  async function decryptArchiveV1(encPayload, username, password) {
-    const salt = b64ToBytes(encPayload.salt);
-    const iv = b64ToBytes(encPayload.iv);
-    const expectedMac = b64ToBytes(encPayload.mac);
-    const ct = b64ToBytes(encPayload.ct);
-    const iterations = encPayload.iter || 310000;
-
-    const passBytes = new TextEncoder().encode(`${username.trim()}::${password}`);
-    const baseKey = await crypto.subtle.importKey("raw", passBytes, "PBKDF2", false, ["deriveBits"]);
-    const derivedBits = await crypto.subtle.deriveBits(
-      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
-      baseKey,
-      512
-    );
-    const keyBytes = new Uint8Array(derivedBits);
-    const encKeyBytes = keyBytes.slice(0, 32);
-    const macKeyBytes = keyBytes.slice(32, 64);
-
-    const hmacKey = await crypto.subtle.importKey(
-      "raw",
-      macKeyBytes,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const actualMac = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, concatBytes(salt, iv, ct)));
-    if (!timingSafeEqual(actualMac, expectedMac)) {
-      throw new Error("用户名或密码不正确，无法解密档案馆。");
-    }
-
-    const aesKey = await crypto.subtle.importKey("raw", encKeyBytes, { name: "AES-CBC" }, false, ["decrypt"]);
-    const plainBuf = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, aesKey, ct);
-    return JSON.parse(new TextDecoder().decode(plainBuf));
+  // ---------- 解密：与其他私人应用共用 /private/envelope.js（公钥信封加密）----------
+  // 发布方（GitHub Actions）仅持有公钥；私钥由 Vault 派生密钥保护，登录后自动解开。
+  async function decryptArchive(rawKey) {
+    const { loadArchive } = await import("/private/envelope.js?v=1");
+    const result = await loadArchive(rawKey, "private-history", archiveBase);
+    if (result.status !== "ready") return result;
+    return { status: "ready", archive: JSON.parse(result.text) };
   }
 
   // ---------- 工具函数 ----------
@@ -877,24 +804,6 @@
     });
   });
 
-  // ---------- 门禁表单提交 (兼容 v1 独立密码模式) ----------
-  authForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    authError.classList.add("hidden");
-    authSubmit.disabled = true;
-    authSubmit.textContent = "正在本地解密…";
-    try {
-      const decrypted = await decryptArchiveV1(window.ARCHIVE_DATA_ENC, authUser.value, authPass.value);
-      mountArchive(decrypted);
-    } catch (err) {
-      authError.textContent = err.message || "解锁失败，请检查用户名和密码。";
-      authError.classList.remove("hidden");
-    } finally {
-      authSubmit.disabled = false;
-      authSubmit.textContent = "解锁档案馆";
-    }
-  });
-
   // Standalone Pages view uses the same-origin session without sending a key to a frame.
   async function startStandalone() {
     authGate.classList.remove("hidden");
@@ -905,7 +814,7 @@
     try {
       const [{ readSession, clearSession }, { accessPath }] = await Promise.all([
         import("/private/session.js?v=1"),
-        import("/private/routes.js?v=7"),
+        import("/private/routes.js?v=8"),
       ]);
       const conceal = () => {
         clearTimeout(timer);
@@ -941,12 +850,14 @@
         location.replace(new URL(pending, archiveBase));
         return;
       }
-      const encrypted = window.ARCHIVE_DATA_ENC;
-      if (!encrypted || encrypted.v !== 2) {
-        description.textContent = "档案馆需要使用私人领域 Vault 加密的数据包。";
+      const opened = await decryptArchive(session.rawKey);
+      if (opened.status !== "ready") {
+        description.textContent = opened.status === "missing-key"
+          ? "尚未配置档案加密密钥。请在私人领域「档案管理」中生成并上传 private-history-key.json。"
+          : "加密档案尚未发布。请在 backup_obsidian 中运行 Sync Private History 工作流。";
         return;
       }
-      const archive = await decryptWithVaultKey(encrypted, session.rawKey);
+      const archive = opened.archive;
       if (session.expires <= Date.now()) {
         standaloneLock();
         return;
@@ -970,42 +881,11 @@
     return;
   }
 
-  // ---------- 启动分发 ----------
-  if (window.ARCHIVE_DATA_ENC && window.ARCHIVE_DATA_ENC.v === 2) {
-    isEncryptedMode = false;
-    authGate.classList.remove("hidden");
-    authForm.classList.add("hidden");
-    document.querySelector(".auth-desc").textContent =
-      window.parent && window.parent !== window
-        ? "正在使用个人主页登录会话自动解密档案馆…"
-        : "此档案馆已绑定个人主页 Vault 密钥，请通过个人主页 /private/login/ 登录后访问。";
+  // ---------- 启动 ----------
+  // 本应用仅通过私人领域会话解锁；不再接受口令直输或跨窗口 postMessage 传递密钥。
+  authGate.classList.remove("hidden");
+  authForm?.classList.add("hidden");
+  document.querySelector(".auth-desc").textContent =
+    "请通过个人主页 /private/login/ 登录后访问。";
 
-    window.addEventListener("message", async (event) => {
-      const msg = event.data;
-      if (!msg || msg.type !== "jonathan-private-history-unlock" || !msg.rawKey) return;
-      try {
-        const decrypted = await decryptWithVaultKey(window.ARCHIVE_DATA_ENC, msg.rawKey);
-        mountArchive(decrypted);
-      } catch (err) {
-        document.querySelector(".auth-desc").textContent =
-          "自动解密失败：" + (err?.message || "Vault 密钥不匹配，请重新用当前 Vault 密码构建加密包。");
-      }
-    });
-
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "jonathan-private-history-ready" }, "*");
-    }
-  } else if (window.ARCHIVE_DATA_ENC) {
-    isEncryptedMode = true;
-    authGate.classList.remove("hidden");
-    authUser.focus();
-  } else if (window.ARCHIVE_DATA) {
-    isEncryptedMode = false;
-    mountArchive(window.ARCHIVE_DATA);
-  } else {
-    authGate.classList.remove("hidden");
-    authForm.classList.add("hidden");
-    document.querySelector(".auth-desc").innerHTML =
-      "档案馆前端已就绪，但尚未注入加密数据包。<br/>请在本地运行 <code>python3 build.py --sync-obsidian --encrypt</code> 生成并推送 <code>data.enc.js</code>。";
-  }
 })();
