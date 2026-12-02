@@ -4,3 +4,5 @@ data.js
 .DS_Store
 __pycache__/
 *.pyc
+archive.json
+*.plain.json

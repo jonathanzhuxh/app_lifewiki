@@ -1,4 +1,3 @@
 exclude:
-  - index.html
   - README.md
   - build.py
