@@ -1020,3 +1020,6 @@ mark {
   .timeline-personal-wrap { padding-left: 0; }
   .search-box input { width: 160px; }
 }
+
+.private-home { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 38px; height: 38px; border: 1px solid var(--border); border-radius: 8px; color: var(--accent); }
+.private-home:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

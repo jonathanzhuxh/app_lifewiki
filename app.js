@@ -1,5 +1,7 @@
 (function () {
   // ---------- 状态 ----------
+  const standalone = document.documentElement.dataset.standalone === "history";
+  let standaloneLock = null;
   let DATA = null;
   let isEncryptedMode = false;
   let appInitialized = false;
@@ -719,7 +721,7 @@
       }
     });
 
-    lockBtn.addEventListener("click", lockArchive);
+    lockBtn.addEventListener("click", () => standaloneLock ? standaloneLock() : lockArchive());
   }
 
   // ---------- 主题与字号 ----------
@@ -764,6 +766,69 @@
       authSubmit.textContent = "解锁档案馆";
     }
   });
+
+  // Standalone Pages view uses the same-origin session without sending a key to a frame.
+  async function startStandalone() {
+    authGate.classList.remove("hidden");
+    authForm.classList.add("hidden");
+    const description = document.querySelector(".auth-desc");
+    let session;
+    let timer;
+    try {
+      const [{ readSession, clearSession }, { accessPath }] = await Promise.all([
+        import("/private/session.js?v=1"),
+        import("/private/routes.js?v=7"),
+      ]);
+      const conceal = () => {
+        clearTimeout(timer);
+        lockArchive();
+        readerScroll.replaceChildren();
+        document.getElementById("heroRecipient").textContent = "";
+        document.getElementById("heroEpigraph").textContent = "";
+        document.getElementById("heroSource").textContent = "";
+        personAliasMap.clear();
+        articleTitleMap.clear();
+        currentReaderList = [];
+        linkRegex = null;
+      };
+      standaloneLock = () => {
+        clearSession();
+        conceal();
+        location.replace(accessPath("history"));
+      };
+      session = await readSession();
+      if (!session || session.expires <= Date.now()) {
+        standaloneLock();
+        return;
+      }
+      const encrypted = window.ARCHIVE_DATA_ENC;
+      if (!encrypted || encrypted.v !== 2) {
+        description.textContent = "档案馆需要使用私人领域 Vault 加密的数据包。";
+        return;
+      }
+      const archive = await decryptWithVaultKey(encrypted, session.rawKey);
+      if (session.expires <= Date.now()) {
+        standaloneLock();
+        return;
+      }
+      window.addEventListener("pagehide", conceal, { once: true });
+      window.addEventListener("pageshow", event => {
+        if (event.persisted) location.reload();
+      });
+      isEncryptedMode = true;
+      mountArchive(archive);
+      timer = setTimeout(standaloneLock, Math.max(0, session.expires - Date.now()));
+    } catch {
+      description.textContent = "无法解密档案。请确认你打开的是与当前私人领域账号匹配的加密档案。";
+    } finally {
+      session?.rawKey.fill(0);
+    }
+  }
+
+  if (standalone) {
+    startStandalone();
+    return;
+  }
 
   // ---------- 启动分发 ----------
   if (window.ARCHIVE_DATA_ENC && window.ARCHIVE_DATA_ENC.v === 2) {
