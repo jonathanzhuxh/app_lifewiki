@@ -713,7 +713,26 @@ body {
   background: var(--green-soft);
 }
 
-/* ---------------- 文内互链（正文内点击跳转人物/文章） ---------------- */
+.ref-btn.project-ref {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--accent2) 35%, var(--border));
+  color: var(--accent2);
+  background: var(--accent2-soft);
+}
+
+.ref-btn.project-ref:hover {
+  border-color: var(--accent2);
+  color: var(--accent2);
+  background: color-mix(in srgb, var(--accent2) 15%, transparent);
+}
+
+.card-project-links {
+  margin: 0 0 12px;
+}
+
+/* ---------------- 文内互链（正文内点击跳转人物/文章/项目） ---------------- */
 .inline-link {
   background: none;
   border: none;
@@ -744,6 +763,16 @@ body {
 
 .inline-link.article-link:hover {
   background: var(--accent-soft);
+  border-radius: 3px;
+}
+
+.inline-link.project-link {
+  color: var(--accent2);
+  text-decoration-color: color-mix(in srgb, var(--accent2) 55%, transparent);
+}
+
+.inline-link.project-link:hover {
+  background: var(--accent2-soft);
   border-radius: 3px;
 }
 

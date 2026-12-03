@@ -19,6 +19,7 @@
   // 互链索引（解密后自动构建）
   let personAliasMap = new Map(); // alias -> personIndex
   let articleTitleMap = new Map(); // title -> { type, index }
+  let projectAliasMap = new Map(); // alias -> projectIndex
   let linkRegex = null;
 
   // ---------- DOM 引用 ----------
@@ -147,6 +148,7 @@
   function buildCrossLinkIndex() {
     personAliasMap = new Map();
     articleTitleMap = new Map();
+    projectAliasMap = new Map();
 
     // 1. 注册人物别名
     (DATA.people || []).forEach((p, idx) => {
@@ -173,10 +175,21 @@
       }
     });
 
+    // 2.5 注册关联外部项目与专栏
+    (DATA.meta?.projectLinks || []).forEach((proj, idx) => {
+      const aliases = new Set([proj.name, ...(proj.aliases || [])]);
+      aliases.forEach((a) => {
+        if (a && a.length >= 2 && !articleTitleMap.has(a) && !personAliasMap.has(a)) {
+          projectAliasMap.set(a, idx);
+        }
+      });
+    });
+
     // 3. 合并按长度降序生成单次扫描正则（优先匹配长词，避免短词截断）
     const tokens = [
       ...Array.from(articleTitleMap.keys()),
       ...Array.from(personAliasMap.keys()),
+      ...Array.from(projectAliasMap.keys()),
     ]
       .filter((t) => t.length >= 2)
       .sort((a, b) => b.length - a.length);
@@ -209,6 +222,27 @@
     });
   }
 
+  function getMatchedProjects(item) {
+    const projects = DATA.meta?.projectLinks || [];
+    if (!projects.length || !item) return [];
+    const text = `${(item.paragraphs || []).join("\n")}\n${item.personalSummary || ""}`;
+    const explicit = new Set(item.relatedProjects || []);
+    return projects.filter((proj) => {
+      if (explicit.has(proj.name)) return true;
+      const aliases = [proj.name, ...(proj.aliases || [])];
+      return aliases.some((al) => al && al.length >= 2 && text.includes(al));
+    });
+  }
+
+  function renderProjectRefLinks(projects) {
+    return (projects || [])
+      .map(
+        (proj) =>
+          `<a class="ref-btn project-ref" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener">${escapeHtml(proj.kind || "项目")} · ${escapeHtml(proj.name)} ↗</a>`
+      )
+      .join("");
+  }
+
   function renderRichParagraph(text, currentTitle) {
     // 先处理加粗，再对非标签文本做互链替换
     const escaped = escapeHtml(text);
@@ -239,6 +273,11 @@
         const pIdx = personAliasMap.get(match);
         const person = DATA.people[pIdx];
         return `<button type="button" class="inline-link person-link" data-person-idx="${pIdx}" title="在人物传中查看 ${escapeHtml(person.name)}">${match}</button>`;
+      }
+      if (projectAliasMap.has(match)) {
+        const proj = (DATA.meta?.projectLinks || [])[projectAliasMap.get(match)];
+        if (!proj || !proj.url) return match;
+        return `<a class="inline-link project-link" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener" title="打开${escapeHtml(proj.kind || "项目")}：${escapeHtml(proj.name)}">${match}</a>`;
       }
       return match;
     });
@@ -362,6 +401,10 @@
         const historyLis = (ch.historyEvents || [])
           .map((ev) => `<li>${escapeHtml(ev)}</li>`)
           .join("");
+        const matchedProjects = getMatchedProjects(ch);
+        const projectLinksHtml = matchedProjects.length
+          ? `<div class="ref-links card-project-links">${renderProjectRefLinks(matchedProjects)}</div>`
+          : "";
 
         return `
           <div class="timeline-row" id="${ch.id}">
@@ -383,6 +426,7 @@
                 </div>
                 <h3>${escapeHtml(ch.title)}</h3>
                 <p>${escapeHtml(ch.personalSummary)}</p>
+                ${projectLinksHtml}
                 <span class="read-more-link">阅读全文 →</span>
               </div>
             </div>
@@ -393,8 +437,12 @@
 
     container.querySelectorAll(".personal-card").forEach((card) => {
       const open = () => openReader("chronicle", Number(card.dataset.idx));
-      card.addEventListener("click", open);
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("a.project-ref")) return;
+        open();
+      });
       card.addEventListener("keydown", (e) => {
+        if (e.target.closest("a.project-ref")) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           open();
@@ -557,24 +605,27 @@
       btn.addEventListener("click", () => openReader(btn.dataset.linkType, Number(btn.dataset.linkIdx)));
     });
 
-    // 文末汇总本篇提及的人物与关联篇章
+    // 文末汇总本篇提及的人物与关联项目
     const fullText = item.paragraphs.join("\n");
     const mentionedPeople = (DATA.people || [])
       .map((p, idx) => ({ p, idx }))
       .filter(({ idx }) =>
         Array.from(personAliasMap.entries()).some(([alias, pIdx]) => pIdx === idx && fullText.includes(alias))
       );
+    const matchedProjects = getMatchedProjects(item);
 
     const mentionsBox = document.getElementById("readerMentions");
     const mentionsList = document.getElementById("readerMentionsList");
-    if (mentionedPeople.length > 0) {
+    if (mentionedPeople.length > 0 || matchedProjects.length > 0) {
       mentionsBox.classList.remove("hidden");
-      mentionsList.innerHTML = mentionedPeople
+      const peopleHtml = mentionedPeople
         .map(
           ({ p, idx }) =>
             `<button type="button" class="ref-btn person-ref" data-person-idx="${idx}">人物传 · ${escapeHtml(p.name)}</button>`
         )
         .join("");
+      const projectsHtml = renderProjectRefLinks(matchedProjects);
+      mentionsList.innerHTML = peopleHtml + projectsHtml;
       mentionsList.querySelectorAll("[data-person-idx]").forEach((btn) => {
         btn.addEventListener("click", () => jumpToPerson(Number(btn.dataset.personIdx)));
       });

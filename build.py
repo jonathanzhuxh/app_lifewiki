@@ -345,6 +345,7 @@ def build_archive_dict():
                     "personalSummary",
                     sec["paragraphs"][0][:90] + "…" if sec["paragraphs"] else "",
                 ),
+                "relatedProjects": extra.get("relatedProjects", []),
             }
         )
 
@@ -419,6 +420,7 @@ def build_archive_dict():
             "topicCount": len(unified_topics),
             "bookCount": 0,
             "relatedSeries": all_related,
+            "projectLinks": meta.get("projectLinks", []),
         },
         "chronicle": {
             "title": chronicle_title,
