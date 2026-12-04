@@ -14,8 +14,9 @@
   --muted:          #64748b;
   --body:           #334155;
   --heading:        #0f172a;
-  --accent:         #2563eb;
-  --accent-soft:    rgba(37, 99, 235, 0.08);
+  --accent:         #0F766E;
+  --accent-hover:   #115E59;
+  --accent-soft:    #F0FDFA;
   --accent2:        #0f766e;
   --accent2-soft:   rgba(15, 118, 110, 0.08);
   --green:          #059669;
@@ -39,6 +40,7 @@
   --body:           #cbd5e1;
   --heading:        #f8fafc;
   --accent:         #60a5fa;
+  --accent-hover:   var(--accent);
   --accent-soft:    rgba(96, 165, 250, 0.14);
   --accent2:        #2dd4bf;
   --accent2-soft:   rgba(45, 212, 191, 0.14);
@@ -103,6 +105,9 @@ body {
   font-weight: 700;
   color: var(--heading);
 }
+
+.auth-card a { color: var(--accent); }
+.auth-card a:hover { color: var(--accent-hover); }
 
 .auth-desc {
   margin: 0 0 20px;
@@ -702,8 +707,8 @@ body {
 }
 
 .ref-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-hover);
+  color: var(--accent-hover);
   background: var(--accent-soft);
 }
 
@@ -762,6 +767,7 @@ body {
 }
 
 .inline-link.article-link:hover {
+  color: var(--accent-hover);
   background: var(--accent-soft);
   border-radius: 3px;
 }
@@ -812,7 +818,7 @@ button.search-item { width: 100%; text-align: start; font: inherit; }
 .search-item :is(p, .search-item-snippet) { display: block; margin: 0; font-size: 13.5px; color: var(--body); }
 
 mark {
-  background: rgba(37, 99, 235, 0.16);
+  background: var(--accent-soft);
   color: var(--heading);
   padding: 0 2px;
   border-radius: 3px;
