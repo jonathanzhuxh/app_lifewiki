@@ -1056,123 +1056,35 @@ mark {
 .private-home { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 38px; height: 38px; border: 1px solid var(--border); border-radius: 8px; color: var(--accent); }
 .private-home:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
-/* Shared project navigation */
-.project-bar {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 14px 32px;
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
-  font: 14px/1.6 var(--font-sans);
-}
+/* Keep archive navigation above the content but below the reader overlay. */
+.private-project { --project-shell-z: 40; }
 
-.project-identity, .project-bar nav {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.project-bar nav {
-  justify-content: flex-end;
-  margin-inline-start: auto;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.project-brand {
-  color: var(--heading);
-  font-family: var(--font-display);
-  font-size: 17.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.project-brand b { color: var(--accent); }
-
-.project-bar > .project-identity a,
-.project-bar nav > a,
-.project-bar nav > button {
+/* Keep the reading size selector grouped; chrome sizing comes from the shared CSS. */
+.private-project .project-shell-bar .project-shell-tools .font-controls {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  height: 38px;
-  padding: 0 13px;
-  border: 1px solid var(--border);
+  min-height: 44px;
   border-radius: 9px;
-  background: var(--card);
-  color: var(--body);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  transition: border-color 0.18s, color 0.18s, background 0.18s;
+  overflow: visible;
 }
-
-.project-bar .project-home {
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  color: var(--accent);
-}
-
-.project-bar > .project-identity a:hover,
-.project-bar nav > a:hover,
-.project-bar nav > button:hover {
-  border-color: var(--border-strong);
-  color: var(--heading);
-  background: var(--card-hi);
-}
-
-.project-bar nav .font-controls {
-  display: inline-flex;
-  align-items: center;
-  height: 38px;
-  padding: 3px;
-  gap: 2px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--card);
-}
-
-.project-bar nav .font-controls .tool-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  height: 30px;
-  padding: 0 9px;
-  border: none;
+.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn {
+  min-width: 44px;
+  min-height: 44px;
+  height: auto;
+  padding: 0 7px;
+  border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 0.16s, background 0.16s;
 }
-
-.project-bar nav .font-controls .tool-btn:hover {
+.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn:hover {
   color: var(--heading);
   background: var(--card-hi);
 }
-
-.project-bar nav .font-controls .tool-btn.active {
+.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.project-bar :is(a, button):focus-visible,
 .archive-sections a:focus-visible,
 .search-item:focus-visible {
   outline: 2px solid var(--accent);
@@ -1443,17 +1355,10 @@ mark {
 }
 
 @media (max-width: 620px) {
-  .project-bar { padding: 12px 16px; }
-  .project-identity { gap: 9px; }
-  .project-bar nav { gap: 6px; }
-  .project-bar nav > a,
-  .project-bar nav > button { padding: 0 10px; height: 34px; font-size: 13px; }
-  .project-bar nav .font-controls { height: 34px; }
-  .project-bar nav .font-controls .tool-btn { min-width: 28px; height: 26px; padding: 0 7px; font-size: 12.5px; }
   .history-page { padding: 24px 16px 52px; }
   .archive-hero { padding: 24px 20px; border-radius: 15px; }
   .archive-quote { padding: 14px 16px; }
   .archive-search-box { height: 46px; padding: 0 14px; }
 }
 
-@media print { .project-bar { display: none; } }
+@media print { .project-shell-bar { display: none !important; } }

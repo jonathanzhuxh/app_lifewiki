@@ -7,39 +7,53 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>{{ page.title }} · Private History</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=4">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=5">
+  <link rel="stylesheet" href="/private/project-shell.css?v=1">
+  <noscript><style>#historyLoading { display: none; }</style></noscript>
 </head>
-<body>
-  <section class="auth-gate" id="authGate" aria-label="档案馆身份验证">
-    <div class="auth-card">
-      <h1 class="auth-title">私家历史档案馆</h1>
-      <p class="auth-desc" role="status">加载中</p>
-      <a href="/private/login/?next=history">前往私人登录</a>
+<body class="private-project">
+  <section id="authGate" aria-label="档案馆身份验证">
+    <p id="historyLoading" class="project-shell-loading" role="status">加载中</p>
+    <div class="auth-gate hidden" id="historyError">
+      <div class="auth-card">
+        <h1 class="auth-title">私家历史档案馆</h1>
+        <p class="auth-desc" role="alert"></p>
+        <a href="/private/login/?next=history">前往私人登录</a>
+      </div>
     </div>
+    <noscript>
+      <div class="auth-gate">
+        <div class="auth-card">
+          <h1 class="auth-title">私家历史档案馆</h1>
+          <p class="auth-desc">请启用 JavaScript 查看档案。</p>
+          <a href="/private/login/?next=history">前往私人登录</a>
+        </div>
+      </div>
+    </noscript>
   </section>
 
   <div id="archiveApp" class="hidden">
-    <header class="project-bar">
-      <div class="project-identity">
-        <a class="project-home" href="/private/" aria-label="返回私人主页" title="返回私人主页">
+    <header class="project-shell-bar">
+      <div class="project-shell-identity">
+        <a class="project-shell-action project-shell-home" href="/private/" aria-label="返回私人主页" title="返回私人主页">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>
             <path d="M9 21v-7h6v7"/>
           </svg>
         </a>
-        <span class="project-brand">Private <b>History</b></span>
+        <span class="project-shell-title">Private <b>History</b></span>
       </div>
-      <nav aria-label="档案馆工具">
+      <nav class="project-shell-tools" aria-label="档案馆工具">
         {% unless page.view == "overview" %}
-        <a href="{{ '/' | relative_url }}">档案总览</a>
+        <a class="project-shell-action" href="{{ '/' | relative_url }}">档案总览</a>
         {% endunless %}
-        <div class="font-controls" role="group" aria-label="阅读字号" title="调节阅读字号">
-          <button type="button" class="tool-btn" data-size="sm" aria-pressed="false">小</button>
-          <button type="button" class="tool-btn active" data-size="md" aria-pressed="true">中</button>
-          <button type="button" class="tool-btn" data-size="lg" aria-pressed="false">大</button>
+        <div class="font-controls project-shell-segment" role="group" aria-label="阅读字号" title="调节阅读字号">
+          <button type="button" class="project-shell-action tool-btn" data-size="sm" aria-pressed="false">小</button>
+          <button type="button" class="project-shell-action tool-btn active" data-size="md" aria-pressed="true">中</button>
+          <button type="button" class="project-shell-action tool-btn" data-size="lg" aria-pressed="false">大</button>
         </div>
-        <button type="button" id="lockBtn" class="hidden">锁定</button>
+        <button type="button" id="lockBtn" class="project-shell-action hidden">锁定</button>
       </nav>
     </header>
 
@@ -60,6 +74,6 @@
     {% include private-history/reader.html %}
     {% endunless %}
   </div>
-  <script defer src="{{ '/app.js' | relative_url }}?v=4"></script>
+  <script defer src="{{ '/app.js' | relative_url }}?v=5"></script>
 </body>
 </html>

@@ -832,7 +832,14 @@
   // Standalone Pages view uses the same-origin session without sending a key to a frame.
   async function startStandalone() {
     authGate.classList.remove("hidden");
-    const description = document.querySelector(".auth-desc");
+    const loading = document.getElementById("historyLoading");
+    const errorPanel = document.getElementById("historyError");
+    const description = errorPanel.querySelector(".auth-desc");
+    const showError = message => {
+      loading.classList.add("hidden");
+      description.textContent = message;
+      errorPanel.classList.remove("hidden");
+    };
     let session;
     let timer;
     try {
@@ -849,6 +856,8 @@
         archiveApp.classList.add("hidden");
         archiveApp.replaceChildren();
         authGate.classList.remove("hidden");
+        loading.classList.remove("hidden");
+        errorPanel.classList.add("hidden");
         personAliasMap.clear();
         articleTitleMap.clear();
         currentReaderList = [];
@@ -876,9 +885,9 @@
       }
       const opened = await decryptArchive(session.rawKey);
       if (opened.status !== "ready") {
-        description.textContent = opened.status === "missing-key"
+        showError(opened.status === "missing-key"
           ? "尚未配置档案加密密钥。请在私人领域「档案管理」中生成并上传 private-history-key.json。"
-          : "加密档案尚未发布。请在 backup_obsidian 中运行 Sync Private History 工作流。";
+          : "加密档案尚未发布。请在 backup_obsidian 中运行 Sync Private History 工作流。");
         return;
       }
       const archive = opened.archive;
@@ -893,7 +902,7 @@
       mountArchive(archive);
       timer = setTimeout(standaloneLock, Math.max(0, session.expires - Date.now()));
     } catch {
-      description.textContent = "无法解密档案。请确认你打开的是与当前私人领域账号匹配的加密档案。";
+      showError("无法解密档案。请确认你打开的是与当前私人领域账号匹配的加密档案。");
     } finally {
       session?.rawKey.fill(0);
     }
