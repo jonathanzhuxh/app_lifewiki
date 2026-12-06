@@ -1,23 +1,31 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light" data-fontsize="md" data-standalone="history" data-page="{{ page.view }}">
+<html lang="zh-CN" data-fontsize="md" data-standalone="history" data-page="{{ page.view }}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="私家历史">
   <title>{{ page.title }} · Private History</title>
+  <link rel="manifest" href="{{ '/manifest.webmanifest' | relative_url }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ '/assets/icon-192.png' | relative_url }}">
+  <link rel="apple-touch-icon" href="{{ '/assets/icon-192.png' | relative_url }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=6">
+  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=7">
   <link rel="stylesheet" href="/private/project-shell.css?v=2">
-  <noscript><style>#historyLoading { display: none; }</style></noscript>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="档案馆身份验证">
     <p id="historyLoading" class="project-shell-loading" role="status">加载中</p>
     <div class="auth-gate hidden" id="historyError">
       <div class="auth-card">
-        <h1 class="auth-title">私家历史档案馆</h1>
+        <h2 class="auth-title">私家历史档案馆</h2>
         <p class="auth-desc" role="alert"></p>
         <a href="/private/login/?next=history">前往私人登录</a>
       </div>
@@ -25,7 +33,7 @@
     <noscript>
       <div class="auth-gate">
         <div class="auth-card">
-          <h1 class="auth-title">私家历史档案馆</h1>
+          <h2 class="auth-title">私家历史档案馆</h2>
           <p class="auth-desc">请启用 JavaScript 查看档案。</p>
           <a href="/private/login/?next=history">前往私人登录</a>
         </div>
@@ -74,6 +82,6 @@
     {% include private-history/reader.html %}
     {% endunless %}
   </div>
-  <script defer src="{{ '/app.js' | relative_url }}?v=5"></script>
+  <script defer src="{{ '/app.js' | relative_url }}?v=6"></script>
 </body>
 </html>

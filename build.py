@@ -13,38 +13,10 @@
 
 import argparse
 import json
-import os
 import re
-import sys
-import unicodedata
 from pathlib import Path
 
-BASE_DIR = Path(__file__).parent
-CONTENT_DIR = BASE_DIR / "content"
-ESSAYS_DIR = CONTENT_DIR / "essays"
-
-STANDALONE_META = {
-    "时间前进 历史打弯.md": {
-        "icon": "俄",
-        "category": "长篇游记 · 单行本",
-        "tagline": "2018年冬，9288公里西伯利亚大铁路：从海参崴、贝加尔湖、叶卡捷琳堡到莫斯科与北极圈。",
-    },
-    "豆腐的故事.md": {
-        "icon": "猫",
-        "category": "独立别册 · 纪念",
-        "tagline": "2022年上海封城中偶遇并救助的长毛异瞳狮子猫豆腐，从初见到冬至告别的完整记忆。",
-    },
-    "一位极客的消亡史.md": {
-        "icon": "极",
-        "category": "独立完整版 · 硬件史",
-        "tagline": "比专题篇更详尽的个人数码与极客折腾史：从PC、诺基亚、Nexus/Pixel到Mac与NAS。",
-    },
-    "波短情长.md": {
-        "icon": "电",
-        "category": "独立完整版 · 电波史",
-        "tagline": "跨越二十余年的广播与短波记忆，记录一座城市的声音频率如何悄然落幕。",
-    },
-}
+CONTENT_DIR = Path(__file__).parent / "content"
 
 
 # ---------------- Markdown 解析 ----------------
@@ -171,7 +143,6 @@ def parse_topic_file(md_path: Path, idx: int, topic_meta: dict = None):
             paragraphs.append(s)
 
     char_count = sum(len(p) for p in paragraphs)
-    fallback_meta = STANDALONE_META.get(md_path.name, {})
     extra = (topic_meta or {}).get(doc_title, {})
 
     default_tagline = paragraphs[0][:90] + "…" if paragraphs else ""
@@ -184,9 +155,9 @@ def parse_topic_file(md_path: Path, idx: int, topic_meta: dict = None):
     item = {
         "id": f"topic-{idx}",
         "title": doc_title,
-        "icon": fm.get("icon") or extra.get("icon") or fallback_meta.get("icon", "篇"),
-        "category": fm.get("category") or extra.get("category") or fallback_meta.get("category", "专题"),
-        "tagline": fm.get("tagline") or extra.get("tagline") or fallback_meta.get("tagline") or default_tagline,
+        "icon": fm.get("icon") or extra.get("icon") or "篇",
+        "category": fm.get("category") or extra.get("category") or "专题",
+        "tagline": fm.get("tagline") or extra.get("tagline") or default_tagline,
         "paragraphs": paragraphs,
         "charCount": char_count,
         "_order": order_num,
@@ -231,105 +202,25 @@ def parse_person_file(md_path: Path):
     return person
 
 
-def _clean_title_key(title: str) -> str:
-    s = re.sub(r"^\d+[\.\、\s]+", "", str(title or ""))
-    s = re.sub(r"[《》「」『』（）()·\s]", "", s)
-    return s.lower()
-
-
-def _has_text_overlap(shorter_paras, longer_text: str) -> bool:
-    joined = re.sub(r"\s+", "", "".join(shorter_paras or []))
-    if len(joined) < 40 or not longer_text:
-        return False
-    step = max(18, len(joined) // 36)
-    hits = 0
-    total = 0
-    for i in range(0, len(joined) - 13, step):
-        total += 1
-        if joined[i : i + 14] in longer_text:
-            hits += 1
-        if hits >= 3:
-            return True
-    return total > 0 and hits >= 2 and (hits / total) >= 0.2
-
-
-def _is_duplicate_topic(essay: dict, book: dict) -> bool:
-    a = _clean_title_key(essay.get("title", ""))
-    b = _clean_title_key(book.get("title", ""))
-    if len(a) >= 2 and len(b) >= 2 and (a in b or b in a):
-        return True
-    pair_patterns = [
-        (r"极客|数码|硬件", r"极客|数码|硬件"),
-        (r"波短情长|短波|广播|电波", r"波短情长|短波|广播|电波"),
-    ]
-    for pa, pb in pair_patterns:
-        if re.search(pa, a) and re.search(pb, b):
-            return True
-    essay_text = re.sub(r"\s+", "", "".join(essay.get("paragraphs", [])))
-    book_text = re.sub(r"\s+", "", "".join(book.get("paragraphs", [])))
-    if len(essay_text) <= len(book_text):
-        return _has_text_overlap(essay.get("paragraphs", []), book_text)
-    return _has_text_overlap(book.get("paragraphs", []), essay_text)
-
-
-def merge_and_dedup_topics(essays: list, standalones: list) -> list:
-    used = set()
-    unified = []
-    for es in essays:
-        dup_idx = None
-        for i, bk in enumerate(standalones):
-            if i not in used and _is_duplicate_topic(es, bk):
-                dup_idx = i
-                break
-        if dup_idx is not None:
-            used.add(dup_idx)
-            bk = standalones[dup_idx]
-            unified.append(bk if bk.get("charCount", 0) >= es.get("charCount", 0) else es)
-        else:
-            unified.append(es)
-
-    for i, bk in enumerate(standalones):
-        if i not in used:
-            unified.append(bk)
-
-    for i, item in enumerate(unified):
-        item["id"] = f"topic-{i}"
-        item.pop("_order", None)
-        item.pop("_filename", None)
-    return unified
-
-
-def resolve_md(filename: str, fallback: str = None) -> Path:
-    p = ESSAYS_DIR / filename
-    if p.exists():
-        return p
-    if fallback:
-        fp = CONTENT_DIR / fallback
-        if fp.exists():
-            return fp
-    raise FileNotFoundError(f"未找到文稿: {filename}")
-
-
 def build_archive_dict():
     meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
     chronicle_dir = CONTENT_DIR / "chronicle"
     topics_dir = CONTENT_DIR / "topics"
     people_dir = CONTENT_DIR / "people"
 
-    # 1. 编年史（优先读取 chronicle/ 文件夹，兼容旧版 raw/）
+    chronicle_files = sorted(chronicle_dir.glob("*.md")) if chronicle_dir.is_dir() else []
+    if not chronicle_files:
+        raise FileNotFoundError(f"未在 {chronicle_dir} 找到编年史 Markdown 文稿")
+
+    # 1. 编年史
     chronicle_title = "私家历史 编年篇"
     chronicle_sections = []
     related_1 = []
-    if chronicle_dir.is_dir() and list(chronicle_dir.glob("*.md")):
-        for md_file in sorted(chronicle_dir.glob("*.md")):
-            t, secs, rel = parse_markdown_sections(md_file)
-            chronicle_title = t
-            chronicle_sections.extend(secs)
-            related_1.extend(rel)
-    else:
-        chronicle_title, chronicle_sections, related_1 = parse_markdown_sections(
-            resolve_md("私家历史 编年篇.md", "私家历史_编年篇.md")
-        )
+    for md_file in chronicle_files:
+        t, secs, rel = parse_markdown_sections(md_file)
+        chronicle_title = t
+        chronicle_sections.extend(secs)
+        related_1.extend(rel)
 
     chronicle_meta = meta.get("chronicleMeta", {})
     for i, sec in enumerate(chronicle_sections):
@@ -349,48 +240,26 @@ def build_archive_dict():
             }
         )
 
-    # 2. 专题志（优先读取 topics/ 独立 md 文件夹；旧版 raw/ 则自动合并单行本并去重）
+    # 2. 专题志
+    topic_files = sorted(topics_dir.glob("*.md")) if topics_dir.is_dir() else []
+    if not topic_files:
+        raise FileNotFoundError(f"未在 {topics_dir} 找到专题志 Markdown 文稿")
+
     topic_meta = meta.get("topicMeta", {})
     topics_title = "专题志"
-    related_2 = []
-    if topics_dir.is_dir() and list(topics_dir.glob("*.md")):
-        parsed = [
-            parse_topic_file(fp, i, topic_meta)
-            for i, fp in enumerate(sorted(topics_dir.glob("*.md")))
-        ]
-        parsed.sort(key=lambda x: (x["_order"], x["_filename"]))
-        unified_topics = []
-        for i, item in enumerate(parsed):
-            item["id"] = f"topic-{i}"
-            item.pop("_order", None)
-            item.pop("_filename", None)
-            unified_topics.append(item)
-    else:
-        topics_title, topic_sections, related_2 = parse_markdown_sections(
-            resolve_md("私家历史 专题篇.md", "私家历史_专题篇.md")
-        )
-        for i, sec in enumerate(topic_sections):
-            sec["id"] = f"topic-{i}"
-            extra = topic_meta.get(sec["title"], {})
-            sec.update(
-                {
-                    "icon": extra.get("icon", "篇"),
-                    "category": extra.get("category", "专题"),
-                    "tagline": extra.get("tagline", ""),
-                }
-            )
+    parsed_topics = [
+        parse_topic_file(fp, i, topic_meta)
+        for i, fp in enumerate(topic_files)
+    ]
+    parsed_topics.sort(key=lambda x: (x["_order"], x["_filename"]))
+    unified_topics = []
+    for i, item in enumerate(parsed_topics):
+        item["id"] = f"topic-{i}"
+        item.pop("_order", None)
+        item.pop("_filename", None)
+        unified_topics.append(item)
 
-        standalones = []
-        for idx, fname in enumerate(
-            ["时间前进 历史打弯.md", "豆腐的故事.md", "一位极客的消亡史.md", "波短情长.md"]
-        ):
-            fp = ESSAYS_DIR / fname
-            if fp.exists():
-                standalones.append(parse_topic_file(fp, idx, topic_meta))
-
-        unified_topics = merge_and_dedup_topics(topic_sections, standalones)
-
-    # 3. 人物传（优先读取 people/ 文件夹，若无则回退 archive_meta.json["people"]）
+    # 3. 人物传
     if people_dir.is_dir() and list(people_dir.glob("*.md")):
         parsed_people = [parse_person_file(fp) for fp in sorted(people_dir.glob("*.md"))]
         parsed_people.sort(key=lambda x: (x["_order"], x["_filename"]))
@@ -402,7 +271,7 @@ def build_archive_dict():
     else:
         people_list = meta.get("people", [])
 
-    all_related = sorted(set(related_1 + related_2))
+    all_related = sorted(set(related_1))
     total_chars = sum(s["charCount"] for s in chronicle_sections) + sum(
         t["charCount"] for t in unified_topics
     )
@@ -441,10 +310,9 @@ def main():
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
     args = parser.parse_args()
 
-    global CONTENT_DIR, ESSAYS_DIR
+    global CONTENT_DIR
     if args.source_dir:
         CONTENT_DIR = args.source_dir
-        ESSAYS_DIR = args.source_dir / "raw"
 
     archive_data = build_archive_dict()
     stats = (

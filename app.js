@@ -22,16 +22,24 @@
   let projectAliasMap = new Map(); // alias -> projectIndex
   let linkRegex = null;
 
+  function safeGet(store, key) {
+    try { return store.getItem(key); } catch { return null; }
+  }
+  function safeSet(store, key, value) {
+    try { store.setItem(key, value); } catch {}
+  }
+  function safeRemove(store, key) {
+    try { store.removeItem(key); } catch {}
+  }
+
   // ---------- DOM 引用 ----------
   const authGate = document.getElementById("authGate");
   const archiveApp = document.getElementById("archiveApp");
   const lockBtn = document.getElementById("lockBtn");
 
-  const navTabs = document.querySelectorAll(".nav-tab");
   const heroSection = document.getElementById("heroSection");
   const searchInput = document.getElementById("searchInput");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
-  const themeToggle = document.getElementById("themeToggle");
   const fontBtns = document.querySelectorAll(".font-controls .tool-btn");
 
   const readerModal = document.getElementById("readerModal");
@@ -43,7 +51,7 @@
   // ---------- 解密：与其他私人应用共用 /private/envelope.js（公钥信封加密）----------
   // 发布方（GitHub Actions）仅持有公钥；私钥由 Vault 派生密钥保护，登录后自动解开。
   async function decryptArchive(rawKey) {
-    const { loadArchive } = await import("/private/envelope.js?v=1");
+    const { loadArchive } = await import("/private/envelope.js?v=2");
     const result = await loadArchive(rawKey, "private-history", archiveBase);
     if (result.status !== "ready") return result;
     return { status: "ready", archive: JSON.parse(result.text) };
@@ -66,69 +74,9 @@
     return n >= 10000 ? `${(n / 10000).toFixed(2)} 万字` : `${n.toLocaleString()} 字`;
   }
 
-  // ---------- 统一专题志（合并独立别册并自动去重，保留更完整版本） ----------
-  function cleanTitleKey(title) {
-    return String(title || "")
-      .replace(/^\d+[\.\、\s]+/, "")
-      .replace(/[《》「」『』（）()·\s]/g, "")
-      .toLowerCase();
-  }
-
-  function hasTextOverlap(shorterParas, longerText) {
-    if (!shorterParas || !shorterParas.length || !longerText) return false;
-    const joined = shorterParas.join("").replace(/\s+/g, "");
-    if (joined.length < 40) return false;
-    const step = Math.max(18, Math.floor(joined.length / 36));
-    let hits = 0;
-    let total = 0;
-    for (let i = 0; i + 14 <= joined.length; i += step) {
-      total++;
-      if (longerText.includes(joined.slice(i, i + 14))) hits++;
-      if (hits >= 3) return true;
-    }
-    return total > 0 && hits >= 2 && hits / total >= 0.2;
-  }
-
-  function isDuplicateTopic(essay, book) {
-    const a = cleanTitleKey(essay.title);
-    const b = cleanTitleKey(book.title);
-    if (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))) return true;
-    const pairPatterns = [
-      [/极客|数码|硬件/, /极客|数码|硬件/],
-      [/波短情长|短波|广播|电波/, /波短情长|短波|广播|电波/],
-    ];
-    if (pairPatterns.some(([pa, pb]) => pa.test(a) && pb.test(b))) return true;
-    const bookText = (book.paragraphs || []).join("").replace(/\s+/g, "");
-    const essayText = (essay.paragraphs || []).join("").replace(/\s+/g, "");
-    return essayText.length <= bookText.length
-      ? hasTextOverlap(essay.paragraphs, bookText)
-      : hasTextOverlap(book.paragraphs, essayText);
-  }
-
+  // ---------- 规范化归档元信息 ----------
   function normalizeArchiveData(archiveData) {
     if (!archiveData || archiveData._normalized) return archiveData;
-    const essays = Array.isArray(archiveData.topics?.essays) ? [...archiveData.topics.essays] : [];
-    const books = Array.isArray(archiveData.books) ? [...archiveData.books] : [];
-
-    if (books.length > 0) {
-      const usedBooks = new Set();
-      const unified = essays.map((es) => {
-        const dupIdx = books.findIndex((bk, idx) => !usedBooks.has(idx) && isDuplicateTopic(es, bk));
-        if (dupIdx !== -1) {
-          usedBooks.add(dupIdx);
-          const bk = books[dupIdx];
-          return (bk.charCount || 0) >= (es.charCount || 0) ? bk : es;
-        }
-        return es;
-      });
-      books.forEach((bk, idx) => {
-        if (!usedBooks.has(idx)) unified.push(bk);
-      });
-      archiveData.topics = archiveData.topics || { title: "专题志", essays: [] };
-      archiveData.topics.essays = unified;
-      archiveData.books = [];
-    }
-
     const chapters = archiveData.chronicle?.chapters || [];
     const unifiedTopics = archiveData.topics?.essays || [];
     const totalChars =
@@ -238,7 +186,7 @@
     return (projects || [])
       .map(
         (proj) =>
-          `<a class="ref-btn project-ref" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener">${escapeHtml(proj.kind || "项目")} · ${escapeHtml(proj.name)} ↗</a>`
+          `<a class="ref-btn project-ref" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(proj.kind || "项目")} · ${escapeHtml(proj.name)} ↗</a>`
       )
       .join("");
   }
@@ -277,7 +225,7 @@
       if (projectAliasMap.has(match)) {
         const proj = (DATA.meta?.projectLinks || [])[projectAliasMap.get(match)];
         if (!proj || !proj.url) return match;
-        return `<a class="inline-link project-link" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener" title="打开${escapeHtml(proj.kind || "项目")}：${escapeHtml(proj.name)}">${match}</a>`;
+        return `<a class="inline-link project-link" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener noreferrer" title="打开${escapeHtml(proj.kind || "项目")}：${escapeHtml(proj.name)}">${match}</a>`;
       }
       return match;
     });
@@ -350,10 +298,6 @@
     } else {
       heroSection.classList.toggle("hidden", viewName === "search");
     }
-
-    navTabs.forEach((tab) => {
-      tab.classList.toggle("active", tab.dataset.view === viewName);
-    });
   }
 
   function jumpToPerson(personIdx) {
@@ -483,9 +427,6 @@
         }
       });
     });
-
-    const booksGrid = document.getElementById("booksGrid");
-    if (booksGrid) booksGrid.innerHTML = "";
   }
 
   // ---------- 板块 3：人物传 ----------
@@ -535,22 +476,14 @@
     if (navigateToRecord(type, index)) return;
     currentReaderType = type;
     currentReaderList =
-      type === "chronicle"
-        ? DATA.chronicle.chapters
-        : type === "topics"
-        ? DATA.topics.essays
-        : DATA.books || [];
+      type === "chronicle" ? DATA.chronicle.chapters : DATA.topics.essays;
     currentReaderIndex = index;
 
     const item = currentReaderList[index];
     if (!item) return;
 
     document.getElementById("readerCrumb").textContent =
-      type === "chronicle"
-        ? "编年史"
-        : type === "topics"
-        ? `专题志 · ${item.category || ""}`
-        : `专题志 · 独立别册`;
+      type === "chronicle" ? "编年史" : `专题志 · ${item.category || ""}`;
     document.getElementById("readerChars").textContent = formatChars(item.charCount);
     document.getElementById("readerYears").textContent = item.years || item.category || "";
     document.getElementById("readerTitle").textContent = item.title;
@@ -637,13 +570,13 @@
     nextArticleBtn.disabled = index >= currentReaderList.length - 1;
 
     readerModal.classList.remove("hidden");
-    document.body.style.overflow = "hidden";
+    document.body.classList.add("reader-open");
     readerScroll.scrollTop = 0;
   }
 
   function closeReader() {
     readerModal?.classList.add("hidden");
-    document.body.style.overflow = "";
+    document.body.classList.remove("reader-open");
   }
 
   // ---------- 全文检索 ----------
@@ -673,7 +606,6 @@
 
     scan("chronicle", "编年史", DATA.chronicle.chapters);
     scan("topics", "专题志", DATA.topics.essays);
-    scan("books", "独立别册", DATA.books || []);
 
     // 也检索人物传
     (DATA.people || []).forEach((p, idx) => {
@@ -749,13 +681,6 @@
 
   // ---------- 绑定交互事件 ----------
   function bindAppEvents() {
-    navTabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        if (searchInput) searchInput.value = "";
-        switchView(tab.dataset.view);
-      });
-    });
-
     searchInput?.addEventListener("input", (e) => runSearch(e.target.value));
     clearSearchBtn?.addEventListener("click", () => {
       searchInput.value = "";
@@ -793,23 +718,8 @@
     lockBtn?.addEventListener("click", () => standaloneLock?.());
   }
 
-  // ---------- 主题与字号 ----------
-  if (themeToggle) {
-    const savedTheme = localStorage.getItem("ph_theme_v2") || "light";
-    document.documentElement.setAttribute("data-theme", savedTheme);
-    themeToggle.textContent = savedTheme === "dark" ? "浅色" : "深色";
-
-    themeToggle.addEventListener("click", () => {
-      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      localStorage.setItem("ph_theme_v2", next);
-      themeToggle.textContent = next === "dark" ? "浅色" : "深色";
-    });
-  } else {
-    document.documentElement.setAttribute("data-theme", "light");
-  }
-
-  const savedSize = localStorage.getItem("ph_size") || "md";
+  // ---------- 阅读字号 ----------
+  const savedSize = safeGet(localStorage, "ph_size") || "md";
   document.documentElement.setAttribute("data-fontsize", savedSize);
   function selectSize(size) {
     fontBtns.forEach((button) => {
@@ -824,7 +734,7 @@
     btn.addEventListener("click", () => {
       const size = btn.dataset.size;
       document.documentElement.setAttribute("data-fontsize", size);
-      localStorage.setItem("ph_size", size);
+      safeSet(localStorage, "ph_size", size);
       selectSize(size);
     });
   });
@@ -835,58 +745,82 @@
     const loading = document.getElementById("historyLoading");
     const errorPanel = document.getElementById("historyError");
     const description = errorPanel.querySelector(".auth-desc");
-    const showError = message => {
+    const showError = (message) => {
       loading.classList.add("hidden");
       description.textContent = message;
       errorPanel.classList.remove("hidden");
     };
+    let concealed = false;
     let session;
     let timer;
+    const conceal = () => {
+      clearTimeout(timer);
+      concealed = true;
+      DATA = null;
+      closeReader();
+      readerScroll?.replaceChildren();
+      if (searchInput) searchInput.value = "";
+      archiveApp.classList.add("hidden");
+      archiveApp.replaceChildren();
+      authGate.classList.remove("hidden");
+      loading.classList.remove("hidden");
+      errorPanel.classList.add("hidden");
+      personAliasMap.clear();
+      articleTitleMap.clear();
+      projectAliasMap.clear();
+      currentReaderList = [];
+      linkRegex = null;
+    };
+    window.addEventListener("pagehide", conceal);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) location.reload();
+    });
     try {
-      const [{ readSession, clearSession }, { accessPath }] = await Promise.all([
+      const [
+        { readSession, clearSession },
+        { accessPath },
+        { verifyContentKey },
+        { readLocalVault, readPublishedVault },
+      ] = await Promise.all([
         import("/private/session.js?v=1"),
-        import("/private/routes.js?v=9"),
+        import("/private/routes.js?v=10"),
+        import("/private/vault.js?v=4"),
+        import("/private/vault-store.js?v=1"),
       ]);
-      const conceal = () => {
-        clearTimeout(timer);
-        DATA = null;
-        closeReader();
-        readerScroll?.replaceChildren();
-        if (searchInput) searchInput.value = "";
-        archiveApp.classList.add("hidden");
-        archiveApp.replaceChildren();
-        authGate.classList.remove("hidden");
-        loading.classList.remove("hidden");
-        errorPanel.classList.add("hidden");
-        personAliasMap.clear();
-        articleTitleMap.clear();
-        currentReaderList = [];
-        linkRegex = null;
+      if (concealed) return;
+      const verify = async (key) => {
+        const local = readLocalVault();
+        if (local && await verifyContentKey(local.vault, key)) return true;
+        const published = await readPublishedVault();
+        return Boolean(published && await verifyContentKey(published, key));
       };
       standaloneLock = () => {
         clearSession();
         if (pageView && pageView !== "overview") {
           const hash = recordPattern.test(location.hash) ? location.hash : "";
-          sessionStorage.setItem(returnKey, pageView + "/" + hash);
+          safeSet(sessionStorage, returnKey, pageView + "/" + hash);
         }
         conceal();
         location.replace(accessPath("history"));
       };
       session = await readSession();
-      if (!session || session.expires <= Date.now()) {
-        standaloneLock();
+      if (concealed) return;
+      if (!session || !await verify(session.rawKey) || session.expires <= Date.now()) {
+        if (!concealed) standaloneLock();
         return;
       }
-      const pending = sessionStorage.getItem(returnKey);
-      sessionStorage.removeItem(returnKey);
+      if (concealed) return;
+      const pending = safeGet(sessionStorage, returnKey);
+      safeRemove(sessionStorage, returnKey);
       if (pageView === "overview" && pending && /^(chronicle|topics|people)\/(?:#record-(?:chronicle|topics|books|person)-\d+)?$/.test(pending)) {
         location.replace(new URL(pending, archiveBase));
         return;
       }
       const opened = await decryptArchive(session.rawKey);
+      if (concealed) return;
       if (opened.status !== "ready") {
         showError(opened.status === "missing-key"
-          ? "尚未配置档案加密密钥。请在私人领域「档案管理」中生成并上传 private-history-key.json。"
+          ? "尚未配置档案加密密钥。请在私人领域「Profile」中生成并上传 private-history-key.json。"
           : "加密档案尚未发布。请在 backup_obsidian 中运行 Sync Private History 工作流。");
         return;
       }
@@ -895,17 +829,17 @@
         standaloneLock();
         return;
       }
-      window.addEventListener("pagehide", conceal, { once: true });
-      window.addEventListener("pageshow", event => {
-        if (event.persisted) location.reload();
-      });
       mountArchive(archive);
       timer = setTimeout(standaloneLock, Math.max(0, session.expires - Date.now()));
     } catch {
-      showError("无法解密档案。请确认你打开的是与当前私人领域账号匹配的加密档案。");
+      if (!concealed) showError("无法解密档案。请确认你打开的是与当前私人领域账号匹配的加密档案。");
     } finally {
       session?.rawKey.fill(0);
     }
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register(new URL("sw.js", archiveBase).href, { scope: archiveBase.href }).catch(() => {});
   }
 
   startStandalone();
