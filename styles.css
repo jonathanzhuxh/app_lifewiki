@@ -27,12 +27,7 @@
   --font-serif:     'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif;
   --font-sans:      'Inter', 'Noto Sans SC', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif;
   --radius:         14px;
-  --reader-size:    16px;
 }
-
-[data-fontsize="sm"] { --reader-size: 14.5px; }
-[data-fontsize="md"] { --reader-size: 16px; }
-[data-fontsize="lg"] { --reader-size: 18.5px; }
 
 html { scroll-behavior: smooth; }
 
@@ -85,34 +80,6 @@ body.reader-open { overflow: hidden; }
   font-size: 13.75px;
   color: var(--muted);
   line-height: 1.7;
-}
-
-/* ---------------- 字号选择器 ---------------- */
-.font-controls {
-  display: flex;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--card);
-}
-
-.tool-btn {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  height: 34px;
-  padding: 0 10px;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.tool-btn:hover { color: var(--heading); }
-.tool-btn.active {
-  background: var(--card-hi);
-  color: var(--heading);
-  font-weight: 600;
 }
 
 /* ---------------- 卷首语 ---------------- */
@@ -765,7 +732,7 @@ mark {
 }
 
 .reader-content p {
-  font-size: var(--reader-size);
+  font-size: 16px;
   line-height: 1.9;
   margin: 0 0 16px;
   color: var(--body);
@@ -827,32 +794,6 @@ mark {
 
 /* Keep archive navigation above the content but below the reader overlay. */
 .private-project { --project-shell-z: 40; }
-
-/* Keep the reading size selector grouped; chrome sizing comes from the shared CSS. */
-.private-project .project-shell-bar .project-shell-tools .font-controls {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  border-radius: 9px;
-  overflow: visible;
-}
-.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn {
-  min-width: 44px;
-  min-height: 44px;
-  height: auto;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-}
-.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn:hover {
-  color: var(--heading);
-  background: var(--card-hi);
-}
-.private-project .project-shell-bar .project-shell-tools .font-controls .tool-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
 
 .archive-sections a:focus-visible,
 .search-item:focus-visible,

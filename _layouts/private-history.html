@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-fontsize="md" data-standalone="history" data-page="{{ page.view }}">
+<html lang="zh-CN" data-standalone="history" data-page="{{ page.view }}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Noto+Serif+SC:wght@500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=7">
+  <link rel="stylesheet" href="{{ '/styles.css' | relative_url }}?v=8">
   <link rel="stylesheet" href="/private/project-shell.css?v=2">
 </head>
 <body class="private-project">
@@ -56,11 +56,6 @@
         {% unless page.view == "overview" %}
         <a class="project-shell-action" href="{{ '/' | relative_url }}">档案总览</a>
         {% endunless %}
-        <div class="font-controls project-shell-segment" role="group" aria-label="阅读字号" title="调节阅读字号">
-          <button type="button" class="project-shell-action tool-btn" data-size="sm" aria-pressed="false">小</button>
-          <button type="button" class="project-shell-action tool-btn active" data-size="md" aria-pressed="true">中</button>
-          <button type="button" class="project-shell-action tool-btn" data-size="lg" aria-pressed="false">大</button>
-        </div>
         <button type="button" id="lockBtn" class="project-shell-action hidden">锁定</button>
       </nav>
     </header>
@@ -82,6 +77,6 @@
     {% include private-history/reader.html %}
     {% endunless %}
   </div>
-  <script defer src="{{ '/app.js' | relative_url }}?v=6"></script>
+  <script defer src="{{ '/app.js' | relative_url }}?v=7"></script>
 </body>
 </html>

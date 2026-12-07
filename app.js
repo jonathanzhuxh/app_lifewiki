@@ -40,7 +40,6 @@
   const heroSection = document.getElementById("heroSection");
   const searchInput = document.getElementById("searchInput");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
-  const fontBtns = document.querySelectorAll(".font-controls .tool-btn");
 
   const readerModal = document.getElementById("readerModal");
   const readerClose = document.getElementById("readerClose");
@@ -717,27 +716,6 @@
 
     lockBtn?.addEventListener("click", () => standaloneLock?.());
   }
-
-  // ---------- 阅读字号 ----------
-  const savedSize = safeGet(localStorage, "ph_size") || "md";
-  document.documentElement.setAttribute("data-fontsize", savedSize);
-  function selectSize(size) {
-    fontBtns.forEach((button) => {
-      const selected = button.dataset.size === size;
-      button.classList.toggle("active", selected);
-      button.setAttribute("aria-pressed", String(selected));
-    });
-  }
-  selectSize(savedSize);
-
-  fontBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const size = btn.dataset.size;
-      document.documentElement.setAttribute("data-fontsize", size);
-      safeSet(localStorage, "ph_size", size);
-      selectSize(size);
-    });
-  });
 
   // Standalone Pages view uses the same-origin session without sending a key to a frame.
   async function startStandalone() {
