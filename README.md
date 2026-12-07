@@ -1,3 +1,3 @@
-# Private History
+# Personal Wiki
 
-私家历史档案馆
+个人维基：自我词条、编年史、专题志与人物传。

@@ -1,14 +1,13 @@
 'use strict';
 
-const CACHE_NAME = 'private-history-shell-v3';
+const CACHE_NAME = 'personal-wiki-shell-v1';
 const SHELL_URLS = [
   './',
-  './chronicle/',
-  './topics/',
-  './people/',
   './manifest.webmanifest',
   './assets/icon-192.png',
   './assets/icon-512.png',
+  './site/app.css?v=1',
+  './site/app.js?v=1',
 ];
 
 self.addEventListener('install', (event) => {

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-私家历史档案构建脚本 (零第三方依赖)
+个人维基归档构建脚本 (零第三方依赖)
 
 本脚本只负责把 Markdown 文稿整理成明文 JSON（--out），**不做加密、不接触任何密码**。
-加密由 backup_obsidian 的 `.github/scripts/encrypt-envelope.mjs` 使用公钥信封加密完成：
+加密由 meta_obsidian 的 `.github/scripts/encrypt-envelope.mjs` 使用公钥信封加密完成：
   CI/本机只持有公钥；私钥由 Vault 派生密钥保护，登录私人领域后在浏览器自动解开。
 
 用法：
-  python3 build.py --source-dir "<3.3 Private History 目录>" --out /tmp/archive.json
-  node encrypt-envelope.mjs private-history private-history-key.json /tmp/archive.json data.enc.json
+  python3 build.py --source-dir "<app/personal_wiki 目录>" --out /tmp/archive.json
+  node encrypt-envelope.mjs personal-wiki personal-wiki-key.json /tmp/archive.json personal-wiki-data.enc.json
 """
 
 import argparse
@@ -109,6 +109,78 @@ def parse_markdown_sections(md_path: Path):
     return doc_title, sections, related_links
 
 
+def parse_wiki_file(md_path: Path, idx: int):
+    """Parse an independent wiki entry markdown file from wiki/."""
+    raw = md_path.read_text(encoding="utf-8")
+    fm, body = parse_frontmatter(raw)
+
+    title_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
+    doc_title = fm.get("title") or (title_match.group(1).strip() if title_match else md_path.stem)
+    if title_match:
+        body = body[title_match.end() :].strip()
+
+    related_match = re.search(r"^##\s+同系列文章\b.*$", body, re.MULTILINE | re.DOTALL)
+    if related_match:
+        body = body[: related_match.start()].strip()
+
+    blocks = []
+    paragraphs = []
+    toc = []
+
+    for line in body.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("## "):
+            heading = s[3:].strip()
+            sec_id = f"sub-{len(toc)}"
+            toc.append({"id": sec_id, "title": heading})
+            blocks.append({"type": "h2", "id": sec_id, "text": heading})
+        elif s.startswith("### "):
+            blocks.append({"type": "h3", "text": s[4:].strip()})
+        elif s.startswith("- ") or s.startswith("* "):
+            item_text = s[2:].strip()
+            if item_text:
+                blocks.append({"type": "li", "text": item_text})
+                paragraphs.append(item_text)
+        else:
+            blocks.append({"type": "p", "text": s})
+            paragraphs.append(s)
+
+    char_count = sum(len(p) for p in paragraphs)
+    aliases = fm.get("aliases", [])
+    if isinstance(aliases, str):
+        aliases = [a.strip() for a in aliases.split(",") if a.strip()]
+
+    default_summary = paragraphs[0][:90] + "…" if paragraphs else ""
+    summary = fm.get("summary") or default_summary
+
+    order_val = fm.get("order")
+    try:
+        order_num = int(order_val) if order_val is not None else 9999
+    except (ValueError, TypeError):
+        order_num = 9999
+
+    entry = {
+        "id": f"wiki-{idx}",
+        "title": doc_title,
+        "category": fm.get("category") or "自我",
+        "aliases": aliases,
+        "summary": summary,
+        "updated": fm.get("updated", ""),
+        "isDraft": char_count == 0,
+        "paragraphs": paragraphs,
+        "charCount": char_count,
+        "_order": order_num,
+        "_filename": md_path.name,
+    }
+    if toc:
+        entry["toc"] = toc
+    if blocks:
+        entry["blocks"] = blocks
+    return entry
+
+
 def parse_topic_file(md_path: Path, idx: int, topic_meta: dict = None):
     """Parse an independent topic markdown file (supports optional YAML frontmatter & ##/### subheadings)."""
     raw = md_path.read_text(encoding="utf-8")
@@ -204,16 +276,28 @@ def parse_person_file(md_path: Path):
 
 def build_archive_dict():
     meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
+    wiki_dir = CONTENT_DIR / "wiki"
     chronicle_dir = CONTENT_DIR / "chronicle"
     topics_dir = CONTENT_DIR / "topics"
     people_dir = CONTENT_DIR / "people"
 
+    # 1. 自我词条 (可选目录)
+    wiki_files = sorted(fp for fp in wiki_dir.glob("*.md") if not fp.name.startswith("_")) if wiki_dir.is_dir() else []
+    parsed_wiki = [parse_wiki_file(fp, i) for i, fp in enumerate(wiki_files)]
+    parsed_wiki.sort(key=lambda x: (x["_order"], x["_filename"]))
+    unified_wiki = []
+    for i, item in enumerate(parsed_wiki):
+        item["id"] = f"wiki-{i}"
+        item.pop("_order", None)
+        item.pop("_filename", None)
+        unified_wiki.append(item)
+
+    # 2. 编年史
     chronicle_files = sorted(chronicle_dir.glob("*.md")) if chronicle_dir.is_dir() else []
     if not chronicle_files:
         raise FileNotFoundError(f"未在 {chronicle_dir} 找到编年史 Markdown 文稿")
 
-    # 1. 编年史
-    chronicle_title = "私家历史 编年篇"
+    chronicle_title = "编年史"
     chronicle_sections = []
     related_1 = []
     for md_file in chronicle_files:
@@ -240,7 +324,7 @@ def build_archive_dict():
             }
         )
 
-    # 2. 专题志
+    # 3. 专题志
     topic_files = sorted(topics_dir.glob("*.md")) if topics_dir.is_dir() else []
     if not topic_files:
         raise FileNotFoundError(f"未在 {topics_dir} 找到专题志 Markdown 文稿")
@@ -259,7 +343,7 @@ def build_archive_dict():
         item.pop("_filename", None)
         unified_topics.append(item)
 
-    # 3. 人物传
+    # 4. 人物传
     if people_dir.is_dir() and list(people_dir.glob("*.md")):
         parsed_people = [parse_person_file(fp) for fp in sorted(people_dir.glob("*.md"))]
         parsed_people.sort(key=lambda x: (x["_order"], x["_filename"]))
@@ -272,8 +356,10 @@ def build_archive_dict():
         people_list = meta.get("people", [])
 
     all_related = sorted(set(related_1))
-    total_chars = sum(s["charCount"] for s in chronicle_sections) + sum(
-        t["charCount"] for t in unified_topics
+    total_chars = (
+        sum(w["charCount"] for w in unified_wiki)
+        + sum(s["charCount"] for s in chronicle_sections)
+        + sum(t["charCount"] for t in unified_topics)
     )
 
     return {
@@ -285,11 +371,17 @@ def build_archive_dict():
             "epigraph": meta["epigraph"],
             "epigraphSource": meta["epigraphSource"],
             "totalChars": total_chars,
+            "wikiCount": len(unified_wiki),
             "chronicleCount": len(chronicle_sections),
             "topicCount": len(unified_topics),
+            "peopleCount": len(people_list),
             "bookCount": 0,
             "relatedSeries": all_related,
             "projectLinks": meta.get("projectLinks", []),
+        },
+        "wiki": {
+            "title": "自我词条",
+            "entries": unified_wiki,
         },
         "chronicle": {
             "title": chronicle_title,
@@ -305,8 +397,8 @@ def build_archive_dict():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="整理私家历史文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
-    parser.add_argument("--source-dir", type=Path, help="直接指定本地 3.3 Private History 目录（CI/Actions 用）")
+    parser = argparse.ArgumentParser(description="整理个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
+    parser.add_argument("--source-dir", type=Path, help="直接指定本地 app/personal_wiki 目录（CI/Actions 用）")
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
     args = parser.parse_args()
 
@@ -316,6 +408,7 @@ def main():
 
     archive_data = build_archive_dict()
     stats = (
+        f"{archive_data['meta']['wikiCount']} wiki entries, "
         f"{archive_data['meta']['chronicleCount']} chronicle chapters, "
         f"{archive_data['meta']['topicCount']} topic essays, "
         f"{len(archive_data['people'])} people, "

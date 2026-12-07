@@ -1,5 +1,5 @@
 /* =========================================================
-   Private History · 与个人主页 (jonathanzhuxh.github.io)
+   Personal Wiki · 与个人主页 (jonathanzhuxh.github.io)
    完全统一的 Slate / Crisp White 现代编辑风样式表
    ========================================================= */
 
@@ -14,9 +14,9 @@
   --muted:          #64748b;
   --body:           #334155;
   --heading:        #0f172a;
-  --accent:         #0F766E;
-  --accent-hover:   #115E59;
-  --accent-soft:    #F0FDFA;
+  --accent:         #0f766e;
+  --accent-hover:   #115e59;
+  --accent-soft:    #f0fdfa;
   --accent2:        #0f766e;
   --accent2-soft:   rgba(15, 118, 110, 0.08);
   --green:          #059669;
@@ -79,6 +79,51 @@ body.reader-open { overflow: hidden; }
   font-size: 13.75px;
   color: var(--muted);
   line-height: 1.7;
+}
+
+/* ---------------- 二级栏目导航 ---------------- */
+.wiki-subnav {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.wiki-subnav-inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 8px 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wiki-subnav-inner::-webkit-scrollbar { display: none; }
+
+.wiki-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.15s ease-out, background 0.15s ease-out;
+}
+
+.wiki-tab:hover {
+  color: var(--heading);
+  background: var(--card-hi);
+}
+
+.wiki-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* ---------------- 卷首语 ---------------- */
@@ -306,14 +351,14 @@ body.reader-open { overflow: hidden; }
   color: var(--green);
 }
 
-/* ---------------- 专题志 & 人物传 卡片网格 ---------------- */
+/* ---------------- 自我词条 / 专题志 / 人物传 卡片网格 ---------------- */
 .cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 18px;
 }
 
-.topic-card, .person-card {
+.wiki-card, .topic-card, .person-card {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -325,11 +370,11 @@ body.reader-open { overflow: hidden; }
   transition: border-color 0.22s, transform 0.22s, box-shadow 0.22s;
 }
 
-.topic-card {
+.wiki-card, .topic-card {
   cursor: pointer;
 }
 
-.topic-card:hover {
+.wiki-card:hover, .topic-card:hover {
   border-color: var(--border-strong);
   transform: translateY(-3px);
   box-shadow: var(--shadow-hover);
@@ -339,18 +384,40 @@ body.reader-open { overflow: hidden; }
   padding: 22px 22px 18px;
 }
 
+.wiki-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.wiki-card-head .card-tag {
+  margin-bottom: 0;
+}
+
 .card-tag {
   display: inline-block;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--green);
-  background: var(--green-soft);
+  color: var(--accent);
+  background: var(--accent-soft);
   padding: 2px 9px;
   border-radius: 999px;
   margin-bottom: 10px;
 }
 
-.topic-card h3, .person-card h3 {
+.wiki-draft-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--card-hi);
+  border: 1px solid var(--border);
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.wiki-card h3, .topic-card h3, .person-card h3 {
   margin: 0 0 8px;
   font-family: var(--font-display);
   font-size: 1.12rem;
@@ -358,13 +425,29 @@ body.reader-open { overflow: hidden; }
   color: var(--heading);
 }
 
+.wiki-card:hover h3 { color: var(--accent); }
 .topic-card:hover h3 { color: var(--green); }
 
-.topic-tagline, .person-note {
+.wiki-summary, .topic-tagline, .person-note {
   margin: 0;
   font-size: 13.5px;
   color: var(--body);
   line-height: 1.7;
+}
+
+.wiki-alias-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.wiki-alias {
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--card-hi);
+  padding: 1px 8px;
+  border-radius: 6px;
 }
 
 .card-footer {
@@ -378,7 +461,7 @@ body.reader-open { overflow: hidden; }
   color: var(--muted);
 }
 
-/* ---------------- 人物传筛选与高亮 ---------------- */
+/* ---------------- 人物传 & 词条筛选 ---------------- */
 .filter-pills {
   display: flex;
   gap: 6px;
@@ -395,11 +478,17 @@ body.reader-open { overflow: hidden; }
   font-weight: 500;
   cursor: pointer;
   font-family: inherit;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.pill:hover {
+  border-color: var(--border-strong);
+  color: var(--heading);
 }
 
 .pill.active {
-  background: var(--green);
-  border-color: var(--green);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 
@@ -468,6 +557,12 @@ body.reader-open { overflow: hidden; }
   background: var(--green-soft);
 }
 
+.ref-btn.wiki-ref {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .ref-btn.project-ref {
   display: inline-flex;
   align-items: center;
@@ -487,7 +582,7 @@ body.reader-open { overflow: hidden; }
   margin: 0 0 12px;
 }
 
-/* ---------------- 文内互链（正文内点击跳转人物/文章/项目） ---------------- */
+/* ---------------- 文内互链（词条/人物/文章/项目） ---------------- */
 .inline-link {
   background: none;
   border: none;
@@ -511,11 +606,13 @@ body.reader-open { overflow: hidden; }
   border-radius: 3px;
 }
 
+.inline-link.wiki-link,
 .inline-link.article-link {
   color: var(--accent);
   text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
+.inline-link.wiki-link:hover,
 .inline-link.article-link:hover {
   color: var(--accent-hover);
   background: var(--accent-soft);
@@ -561,9 +658,8 @@ body.reader-open { overflow: hidden; }
 }
 
 button.search-item { width: 100%; text-align: start; font: inherit; }
-.search-item-meta { display: block; }
-.search-item:hover { border-color: var(--green); }
-.search-item-meta { font-size: 12px; font-weight: 600; color: var(--green); margin-bottom: 4px; }
+.search-item:hover { border-color: var(--accent); }
+.search-item-meta { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
 .search-item-title { display: block; font-weight: 700; margin: 0 0 6px; font-family: var(--font-display); font-size: 1rem; color: var(--heading); }
 .search-item :is(p, .search-item-snippet) { display: block; margin: 0; font-size: 13.5px; color: var(--body); }
 
@@ -638,7 +734,7 @@ mark {
 .reader-years {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--green);
+  color: var(--accent);
   margin-bottom: 4px;
 }
 
@@ -708,8 +804,18 @@ mark {
 }
 
 .toc-chip:hover {
-  border-color: var(--green);
-  color: var(--green);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.reader-draft-note {
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13.5px;
 }
 
 .reader-content h2 {
@@ -735,6 +841,18 @@ mark {
   line-height: 1.9;
   margin: 0 0 16px;
   color: var(--body);
+}
+
+.reader-content ul.reader-list {
+  margin: 0 0 18px;
+  padding-left: 22px;
+  font-size: 16px;
+  line-height: 1.85;
+  color: var(--body);
+}
+
+.reader-content ul.reader-list li {
+  margin-bottom: 6px;
 }
 
 .reader-content strong { color: var(--heading); font-weight: 600; }
@@ -776,8 +894,8 @@ mark {
 }
 
 .nav-article-btn:hover:not(:disabled) {
-  border-color: var(--green);
-  color: var(--green);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .nav-article-btn:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -791,13 +909,14 @@ mark {
   .timeline-personal-wrap { padding-left: 0; }
 }
 
-/* Keep archive navigation above the content but below the reader overlay. */
 .private-project { --project-shell-z: 40; }
 
+.wiki-tab:focus-visible,
 .archive-sections a:focus-visible,
 .search-item:focus-visible,
 .ruler-chip:focus-visible,
 .personal-card:focus-visible,
+.wiki-card:focus-visible,
 .topic-card:focus-visible,
 .pill:focus-visible,
 .ref-btn:focus-visible,
@@ -811,7 +930,7 @@ mark {
 }
 
 .history-page {
-  padding-top: 38px;
+  padding-top: 32px;
   padding-bottom: 64px;
 }
 
@@ -822,7 +941,7 @@ mark {
   letter-spacing: -0.015em;
 }
 
-/* ---------------- 档案总览主页（编辑部档案风） ---------------- */
+/* ---------------- 维基总览主页 ---------------- */
 .archive-hero {
   position: relative;
   background: linear-gradient(180deg, #ffffff 0%, #fafbfd 100%);
@@ -857,8 +976,8 @@ mark {
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: var(--green);
-  background: var(--green-soft);
+  color: var(--accent);
+  background: var(--accent-soft);
   padding: 4px 12px;
   border-radius: 999px;
 }
@@ -915,7 +1034,6 @@ mark {
 
 .archive-quote :empty { display: none; }
 
-/* 总览全文检索条 */
 .archive-search-wrap {
   margin: 26px 0 24px;
 }
@@ -963,10 +1081,10 @@ mark {
   color: var(--muted);
 }
 
-/* 三栏目入口卡片 */
+/* 四栏目入口卡片（2x2） */
 .archive-sections {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 
@@ -1018,8 +1136,8 @@ mark {
 
 .section-entry:hover .section-arrow {
   transform: translateX(3px);
-  background: var(--green-soft);
-  color: var(--green);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .section-entry-title {
@@ -1033,7 +1151,7 @@ mark {
 }
 
 .section-entry:hover .section-entry-title {
-  color: var(--green);
+  color: var(--accent);
 }
 
 .section-entry-desc {
@@ -1074,6 +1192,7 @@ mark {
 }
 
 @media (max-width: 620px) {
+  .wiki-subnav-inner { padding: 6px 16px; }
   .history-page { padding: 24px 16px 52px; }
   .archive-hero { padding: 24px 20px; border-radius: 15px; }
   .archive-quote { padding: 14px 16px; }
@@ -1082,7 +1201,9 @@ mark {
   .ruler-chip,
   .icon-close,
   .nav-article-btn,
-  .ghost-btn {
+  .ghost-btn,
+  .ref-btn,
+  .toc-chip {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
@@ -1090,4 +1211,7 @@ mark {
   }
 }
 
-@media print { .project-shell-bar { display: none !important; } }
+@media print {
+  .project-shell-bar,
+  .wiki-subnav { display: none !important; }
+}

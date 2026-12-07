@@ -1,7 +1,7 @@
 {
-  "name": "私家历史档案馆",
-  "short_name": "私家历史",
-  "description": "收藏旧文与回忆，记录个人编年史、专题志与人物传。",
+  "name": "个人维基",
+  "short_name": "个人维基",
+  "description": "个人维基：记录自我词条、编年史、专题志与人物传。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

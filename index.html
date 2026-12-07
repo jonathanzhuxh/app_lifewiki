@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN" data-standalone="wiki">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="个人维基">
+  <title>个人维基 · Jonathan ZHU</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="./site/app.css?v=1">
+  <link rel="stylesheet" href="/private/project-shell.css?v=2">
+  <script type="module" src="./site/app.js?v=1"></script>
+</head>
+<body class="private-project">
+  <section id="authGate" aria-label="个人维基身份验证">
+    <p id="wikiLoading" class="project-shell-loading" role="status">加载中</p>
+    <div class="auth-gate hidden" id="wikiError">
+      <div class="auth-card">
+        <h2 class="auth-title">个人维基</h2>
+        <p class="auth-desc" role="alert"></p>
+        <a href="/private/login/?next=wiki">前往私人登录</a>
+      </div>
+    </div>
+    <noscript>
+      <div class="auth-gate">
+        <div class="auth-card">
+          <h2 class="auth-title">个人维基</h2>
+          <p class="auth-desc">请启用 JavaScript 查看个人维基。</p>
+          <a href="/private/login/?next=wiki">前往私人登录</a>
+        </div>
+      </div>
+    </noscript>
+  </section>
+
+  <div id="archiveApp" class="hidden">
+    <header class="project-shell-bar">
+      <div class="project-shell-identity">
+        <a class="project-shell-action project-shell-home" href="/private/" aria-label="返回私人主页" title="返回私人主页">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>
+            <path d="M9 21v-7h6v7"/>
+          </svg>
+        </a>
+        <span class="project-shell-title">Personal <b>Wiki</b></span>
+      </div>
+      <nav class="project-shell-tools" aria-label="个人维基工具">
+        <button type="button" id="lockBtn" class="project-shell-action hidden">锁定</button>
+      </nav>
+    </header>
+
+    <nav class="wiki-subnav" id="wikiSubnav" aria-label="个人维基栏目">
+      <div class="wiki-subnav-inner">
+        <a class="wiki-tab active" data-nav="overview" href="#overview">总览</a>
+        <a class="wiki-tab" data-nav="wiki" href="#wiki">自我词条</a>
+        <a class="wiki-tab" data-nav="chronicle" href="#chronicle">编年史</a>
+        <a class="wiki-tab" data-nav="topics" href="#topics">专题志</a>
+        <a class="wiki-tab" data-nav="people" href="#people">人物传</a>
+      </div>
+    </nav>
+
+    <main class="main-container history-page">
+      <section class="view-section" id="view-overview">
+        <section id="heroSection" class="archive-hero" aria-labelledby="overview-title">
+          <div class="archive-meta-row">
+            <span class="archive-recipient" id="heroRecipient"></span>
+            <span class="archive-total-stats" id="heroStats"></span>
+          </div>
+
+          <div class="archive-title-block">
+            <h1 id="overview-title">个人维基</h1>
+            <p class="archive-subtitle" id="heroSubtitle"></p>
+          </div>
+
+          <figure class="archive-quote">
+            <blockquote class="hero-epigraph" id="heroEpigraph"></blockquote>
+            <figcaption class="hero-source" id="heroSource"></figcaption>
+          </figure>
+        </section>
+
+        <div class="archive-search-wrap">
+          <label class="archive-search-box" for="searchInput">
+            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="全文检索词条、编年史、专题志与人物…"
+              aria-label="全文检索词条、编年史、专题志与人物"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </label>
+        </div>
+
+        <nav class="archive-sections" id="archiveSections" aria-label="维基板块">
+          <a class="section-entry" href="#wiki">
+            <div class="section-entry-top">
+              <span class="section-eyebrow">01 · WHOAMI</span>
+              <span class="section-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2 class="section-entry-title">自我词条</h2>
+            <p class="section-entry-desc">性格特质、观念立场、兴趣版图与生活原则，安放此刻完整的自我切面。</p>
+            <div class="section-entry-meta" id="statWiki">查看全部词条</div>
+          </a>
+
+          <a class="section-entry" href="#chronicle">
+            <div class="section-entry-top">
+              <span class="section-eyebrow">02 · CHRONICLE</span>
+              <span class="section-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2 class="section-entry-title">编年史</h2>
+            <p class="section-entry-desc">大历史与个人史双轨对照，在时代坐标下安放每一段生命刻度。</p>
+            <div class="section-entry-meta" id="statChronicle">查看全部章节</div>
+          </a>
+
+          <a class="section-entry" href="#topics">
+            <div class="section-entry-top">
+              <span class="section-eyebrow">03 · TOPICS</span>
+              <span class="section-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2 class="section-entry-title">专题志</h2>
+            <p class="section-entry-desc">家族记忆、思想随笔与长篇纪实，沉淀岁月里的热爱与回响。</p>
+            <div class="section-entry-meta" id="statTopics">查看全部专题</div>
+          </a>
+
+          <a class="section-entry" href="#people">
+            <div class="section-entry-top">
+              <span class="section-eyebrow">04 · PEOPLE</span>
+              <span class="section-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2 class="section-entry-title">人物传</h2>
+            <p class="section-entry-desc">家人、挚友、师长与故人，串联起生命旅程中的重要坐标。</p>
+            <div class="section-entry-meta" id="statPeople">查看全部人物</div>
+          </a>
+        </nav>
+
+        <footer class="archive-colophon" aria-label="维基说明">
+          <span>AES-256-GCM 浏览器本地内存解密</span>
+          <span>Personal Wiki</span>
+        </footer>
+      </section>
+
+      <section class="view-section hidden" id="view-search">
+        <div class="group-header">
+          <h2 class="group-label">检索结果</h2>
+          <div class="group-rule" aria-hidden="true"></div>
+          <button class="ghost-btn" id="clearSearchBtn" type="button">清除</button>
+        </div>
+        <p class="section-desc" id="searchSummary" role="status"></p>
+        <div class="search-results" id="searchResults"></div>
+      </section>
+
+      <section class="view-section hidden" id="view-wiki">
+        <div class="group-header">
+          <h1 class="section-title">自我词条 · 此刻完整的我</h1>
+          <div class="group-rule" aria-hidden="true"></div>
+          <div class="filter-pills" id="wikiFilters"></div>
+        </div>
+        <div class="cards-grid" id="wikiGrid"></div>
+      </section>
+
+      <section class="view-section hidden" id="view-chronicle">
+        <div class="group-header">
+          <h1 class="section-title">编年史 · 大历史 × 个人史</h1>
+          <div class="group-rule" aria-hidden="true"></div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-history"></i>时代背景</span>
+            <span class="legend-item"><i class="dot dot-personal"></i>个人编年</span>
+          </div>
+        </div>
+        <div class="year-ruler" id="yearRuler"></div>
+        <div class="dual-timeline" id="dualTimeline"></div>
+      </section>
+
+      <section class="view-section hidden" id="view-topics">
+        <div class="group-header">
+          <h1 class="section-title">专题志 · 家族、思想与热爱</h1>
+          <div class="group-rule" aria-hidden="true"></div>
+        </div>
+        <div class="cards-grid" id="topicsGrid"></div>
+      </section>
+
+      <section class="view-section hidden" id="view-people">
+        <div class="group-header">
+          <h1 class="section-title">人物传 · 生命中的坐标</h1>
+          <div class="group-rule" aria-hidden="true"></div>
+          <div class="filter-pills" id="peopleFilters">
+            <button type="button" class="pill active" data-rel="全部">全部</button>
+            <button type="button" class="pill" data-rel="家人">家人</button>
+            <button type="button" class="pill" data-rel="挚友">挚友</button>
+            <button type="button" class="pill" data-rel="师长">师长</button>
+            <button type="button" class="pill" data-rel="故人">故人</button>
+            <button type="button" class="pill" data-rel="小黑屋">小黑屋</button>
+          </div>
+        </div>
+        <div class="cards-grid" id="peopleGrid"></div>
+      </section>
+    </main>
+
+    <div class="reader-backdrop hidden" id="readerModal" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+      <div class="reader-sheet">
+        <div class="reader-toolbar">
+          <div class="reader-crumb" id="readerCrumb">自我词条</div>
+          <div class="reader-toolbar-right">
+            <span class="reader-chars" id="readerChars"></span>
+            <button type="button" class="icon-close" id="readerClose" aria-label="关闭阅读">关闭</button>
+          </div>
+        </div>
+
+        <article class="reader-body" id="readerScroll">
+          <header class="reader-header">
+            <div class="reader-years" id="readerYears"></div>
+            <h2 class="reader-title" id="readerTitle"></h2>
+            <div class="reader-location" id="readerLocation"></div>
+            <div class="reader-era-box hidden" id="readerEraBox">
+              <div class="reader-era-label">同时代背景</div>
+              <ul id="readerEraList"></ul>
+            </div>
+            <div class="reader-toc hidden" id="readerToc">
+              <div class="reader-toc-label">章节目录</div>
+              <div class="reader-toc-list" id="readerTocList"></div>
+            </div>
+          </header>
+
+          <div class="reader-content" id="readerContent"></div>
+
+          <section class="reader-mentions hidden" id="readerMentions">
+            <div class="reader-mentions-label">关联词条、人物与反向引用</div>
+            <div class="ref-links" id="readerMentionsList"></div>
+          </section>
+
+          <footer class="reader-footer">
+            <button type="button" class="nav-article-btn" id="prevArticleBtn">← 上一篇</button>
+            <button type="button" class="nav-article-btn" id="nextArticleBtn">下一篇 →</button>
+          </footer>
+        </article>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
