@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'private-history-shell-v2';
+const CACHE_NAME = 'private-history-shell-v3';
 const SHELL_URLS = [
   './',
   './chronicle/',
