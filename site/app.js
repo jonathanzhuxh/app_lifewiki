@@ -337,6 +337,13 @@ function switchView(viewName, { scroll = true } = {}) {
   wikiSubnav?.querySelectorAll('.wiki-tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.nav === navTarget);
   });
+  if (window.innerWidth <= 820) {
+    wikiSubnav?.querySelector('.wiki-tab.active')?.scrollIntoView({
+      inline: 'center',
+      block: 'nearest',
+      behavior: 'smooth',
+    });
+  }
 
   if (scroll) window.scrollTo(0, 0);
 }
