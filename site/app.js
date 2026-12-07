@@ -6,24 +6,36 @@ import { readLocalVault, readPublishedVault } from '/private/vault-store.js?v=1'
 
 const archiveBase = new URL('../', import.meta.url);
 const returnKey = 'personal-wiki:return';
-const VIEW_NAMES = new Set(['overview', 'wiki', 'chronicle', 'topics', 'people']);
-const recordPattern = /^#record-(wiki|chronicle|topics|books|person)-(\d+)$/;
+const VIEW_NAMES = new Set(['me', 'timeline', 'people', 'stories']);
+
+const TYPE_META = {
+  event: { label: '事件', fullLabel: '事件卡', badgeClass: 'badge-event' },
+  thought: { label: '观点', fullLabel: '观点卡', badgeClass: 'badge-thought' },
+  interest: { label: '热爱', fullLabel: '热爱卡', badgeClass: 'badge-interest' },
+  story: { label: '故事', fullLabel: '长篇故事', badgeClass: 'badge-story' },
+  person: { label: '人物', fullLabel: '人物传', badgeClass: 'badge-person' },
+};
 
 let standaloneLock = null;
 let DATA = null;
 let appInitialized = false;
-let activeView = 'overview';
-let activeWikiCategory = '全部';
+let activeView = 'me';
+let activeMeFacet = '全部';
+let activeMeType = 'core'; // 'core' (thought+interest) | 'all' | 'thought' | 'interest' | 'event'
+let activeTimelineFilter = 'all'; // 'all' | 'event' | 'mind' | 'story'
 let activeRelationFilter = '全部';
+
 let currentReaderList = [];
 let currentReaderIndex = -1;
-let currentReaderType = 'wiki';
 
-// 全库互链索引（解密后自动构建）
-let wikiAliasMap = new Map();     // token -> { type: 'wiki', index }
-let articleTitleMap = new Map();  // token -> { type: 'topics', index }
+// 全库三重互链索引（解密后内存构建，锁定时清空）
+let entityById = new Map();       // id -> { kind: 'card'|'story'|'person', item, index }
+let exactTargetMap = new Map();   // exact title/alias/id -> target
+let cardAliasMap = new Map();     // alias -> target ({ kind: 'card', item, index })
+let storyAliasMap = new Map();    // alias -> target ({ kind: 'story', item, index })
 let personAliasMap = new Map();   // alias -> personIndex
 let projectAliasMap = new Map();  // alias -> projectIndex
+let eraById = new Map();          // eraId -> eraObj
 let linkRegex = null;
 
 function safeGet(store, key) {
@@ -42,7 +54,6 @@ const archiveApp = document.getElementById('archiveApp');
 const lockBtn = document.getElementById('lockBtn');
 const wikiSubnav = document.getElementById('wikiSubnav');
 
-const heroSection = document.getElementById('heroSection');
 const searchInput = document.getElementById('searchInput');
 const clearSearchBtn = document.getElementById('clearSearchBtn');
 
@@ -65,96 +76,218 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function stripWikilinks(str) {
+  return String(str ?? '').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, t, l) => (l || t).trim());
+}
+
 function formatChars(n) {
   if (!n) return '待补充';
   return n >= 10000 ? `${(n / 10000).toFixed(2)} 万字` : `${n.toLocaleString()} 字`;
 }
 
-// ---------- 规范化归档元信息 ----------
-function normalizeArchiveData(archiveData) {
-  if (!archiveData || archiveData._normalized) return archiveData;
-  const wikiEntries = archiveData.wiki?.entries || [];
-  const chapters = archiveData.chronicle?.chapters || [];
-  const unifiedTopics = archiveData.topics?.essays || [];
-  const people = archiveData.people || [];
-  const totalChars =
-    wikiEntries.reduce((s, w) => s + (w.charCount || 0), 0) +
-    chapters.reduce((s, c) => s + (c.charCount || 0), 0) +
-    unifiedTopics.reduce((s, t) => s + (t.charCount || 0), 0);
-
-  archiveData.wiki = archiveData.wiki || { title: '自我词条', entries: wikiEntries };
-  archiveData.chronicle = archiveData.chronicle || { title: '编年史', chapters };
-  archiveData.topics = archiveData.topics || { title: '专题志', essays: unifiedTopics };
-  archiveData.people = people;
-  archiveData.meta = archiveData.meta || {};
-  archiveData.meta.wikiCount = wikiEntries.length;
-  archiveData.meta.chronicleCount = chapters.length;
-  archiveData.meta.topicCount = unifiedTopics.length;
-  archiveData.meta.peopleCount = people.length;
-  archiveData.meta.totalChars = totalChars;
-  archiveData._normalized = true;
-  return archiveData;
+function typeInfo(type) {
+  return TYPE_META[type] || TYPE_META.event;
 }
 
-// ---------- 构建四板块互链索引 ----------
+// ---------- 规范化归档数据（支持 Schema v2 并平滑兼容 v1） ----------
+function normalizeArchiveData(raw) {
+  if (!raw || raw._normalized) return raw;
+
+  if (raw.schemaVersion === 2 || Array.isArray(raw.cards)) {
+    const cards = Array.isArray(raw.cards) ? raw.cards : [];
+    const people = Array.isArray(raw.people) ? raw.people : [];
+    const stories = Array.isArray(raw.stories) ? raw.stories : [];
+    const meta = raw.meta || {};
+
+    const eventCount = cards.filter((c) => c.type === 'event').length;
+    const thoughtCount = cards.filter((c) => c.type === 'thought').length;
+    const interestCount = cards.filter((c) => c.type === 'interest').length;
+    const totalChars =
+      cards.reduce((s, c) => s + (c.charCount || 0), 0) +
+      stories.reduce((s, st) => s + (st.charCount || 0), 0) +
+      people.reduce((s, p) => s + (p.charCount || (p.note || '').length), 0);
+
+    raw.cards = cards;
+    raw.people = people;
+    raw.stories = stories;
+    raw.meta = {
+      ...meta,
+      eventCount,
+      thoughtCount,
+      interestCount,
+      cardCount: cards.length,
+      peopleCount: people.length,
+      storyCount: stories.length,
+      totalChars,
+      facets: Array.isArray(meta.facets) ? meta.facets : [],
+      eras: Array.isArray(meta.eras) ? meta.eras : [],
+      projectLinks: Array.isArray(meta.projectLinks) ? meta.projectLinks : [],
+    };
+    raw._normalized = true;
+    return raw;
+  }
+
+  // 平滑兼容旧版 v1 数据（CI 过渡期零报错）
+  const chapters = raw.chronicle?.chapters || [];
+  const wikiEntries = raw.wiki?.entries || [];
+  const essays = raw.topics?.essays || [];
+  const people = (raw.people || []).map((p, i) => ({ ...p, id: p.id || `person-${String(i).padStart(3, '0')}` }));
+
+  const eras = chapters.map((ch, i) => ({
+    id: `era-${String(i).padStart(2, '0')}`,
+    title: ch.title,
+    years: ch.years || '',
+    eraTag: ch.eraTag || '',
+    location: ch.location || '',
+    historyEvents: ch.historyEvents || [],
+    summary: ch.personalSummary || '',
+  }));
+
+  const cards = [
+    ...chapters.map((ch, i) => ({
+      id: `event-${String(i).padStart(3, '0')}`,
+      type: 'event',
+      title: ch.title,
+      year: ch.years || '',
+      era: `era-${String(i).padStart(2, '0')}`,
+      location: ch.location || '',
+      facets: ['自我与原则'],
+      aliases: [],
+      related: [],
+      summary: ch.personalSummary || '',
+      paragraphs: ch.paragraphs || [],
+      charCount: ch.charCount || 0,
+      wikiLinks: [],
+    })),
+    ...wikiEntries.map((w, i) => ({
+      id: `thought-${String(i).padStart(3, '0')}`,
+      type: 'thought',
+      title: w.title,
+      year: '',
+      era: '',
+      location: '',
+      facets: [w.category || '自我与原则'],
+      aliases: w.aliases || [],
+      related: [],
+      summary: w.summary || '',
+      isDraft: Boolean(w.isDraft),
+      toc: w.toc,
+      blocks: w.blocks,
+      paragraphs: w.paragraphs || [],
+      charCount: w.charCount || 0,
+      wikiLinks: [],
+    })),
+  ];
+
+  const stories = essays.map((es, i) => ({
+    id: `story-${String(i).padStart(3, '0')}`,
+    type: 'story',
+    title: es.title,
+    category: es.category || '专题故事',
+    tagline: es.tagline || '',
+    year: '',
+    era: '',
+    facets: [],
+    aliases: [],
+    related: [],
+    toc: es.toc,
+    blocks: es.blocks,
+    paragraphs: es.paragraphs || [],
+    charCount: es.charCount || 0,
+    wikiLinks: [],
+  }));
+
+  return normalizeArchiveData({
+    schemaVersion: 2,
+    meta: {
+      ...(raw.meta || {}),
+      eras,
+      facets: [...new Set(cards.flatMap((c) => c.facets))].map((name, i) => ({ id: `f-${i}`, name, desc: '' })),
+      projectLinks: raw.meta?.projectLinks || [],
+    },
+    cards,
+    people,
+    stories,
+  });
+}
+
+// ---------- 构建三重互链索引 ----------
 function buildCrossLinkIndex() {
-  wikiAliasMap = new Map();
-  articleTitleMap = new Map();
+  entityById = new Map();
+  exactTargetMap = new Map();
+  cardAliasMap = new Map();
+  storyAliasMap = new Map();
   personAliasMap = new Map();
   projectAliasMap = new Map();
+  eraById = new Map();
 
-  // 1. 注册人物别名
+  (DATA.meta.eras || []).forEach((era) => {
+    if (era?.id) eraById.set(era.id, era);
+  });
+
+  // 1. 人物注册（优先匹配）
   (DATA.people || []).forEach((p, idx) => {
-    const aliases = new Set([p.name, ...(p.aliases || [])]);
+    const ref = { kind: 'person', item: p, index: idx };
+    entityById.set(p.id, ref);
+    const aliases = new Set([p.id, p.name, ...(p.aliases || [])]);
     const m = p.name.match(/^(.+?)[（(](.+?)[）)]$/);
     if (m) {
       aliases.add(m[1].trim());
       aliases.add(m[2].trim());
     }
     aliases.forEach((a) => {
-      if (a && a.length >= 2) personAliasMap.set(a, idx);
+      if (!a) return;
+      if (!exactTargetMap.has(a)) exactTargetMap.set(a, ref);
+      if (a.length >= 2 && a !== p.id) personAliasMap.set(a, idx);
     });
   });
 
-  // 2. 注册自我词条及别名
-  (DATA.wiki?.entries || []).forEach((w, idx) => {
-    const tokens = new Set([w.title, `《${w.title}》`, ...(w.aliases || [])]);
+  // 2. 故事注册
+  (DATA.stories || []).forEach((st, idx) => {
+    const ref = { kind: 'story', item: st, index: idx };
+    entityById.set(st.id, ref);
+    const tokens = new Set([st.id, st.title, `《${st.title}》`, ...(st.aliases || [])]);
     tokens.forEach((t) => {
-      if (t && t.length >= 2 && !personAliasMap.has(t)) {
-        wikiAliasMap.set(t, { type: 'wiki', index: idx });
+      if (!t) return;
+      if (!exactTargetMap.has(t)) exactTargetMap.set(t, ref);
+      if (t.length >= 2 && t !== st.id && !personAliasMap.has(t)) {
+        storyAliasMap.set(t, ref);
       }
     });
   });
 
-  // 3. 注册专题文章标题
-  (DATA.topics?.essays || []).forEach((es, idx) => {
-    const candidates = [es.title, `《${es.title}》`];
-    const clean = es.title.replace(/^\d+\.\s*/, '');
-    if (clean.length >= 2) {
-      candidates.push(clean, `《${clean}》`);
-    }
-    candidates.forEach((t) => {
-      if (t && t.length >= 2 && !wikiAliasMap.has(t) && !personAliasMap.has(t)) {
-        articleTitleMap.set(t, { type: 'topics', index: idx });
+  // 3. 原子卡片注册（观点、热爱、事件）
+  (DATA.cards || []).forEach((c, idx) => {
+    const ref = { kind: 'card', item: c, index: idx };
+    entityById.set(c.id, ref);
+    const tokens = new Set([c.id, c.title, `《${c.title}》`, ...(c.aliases || [])]);
+    tokens.forEach((t) => {
+      if (!t) return;
+      if (!exactTargetMap.has(t)) exactTargetMap.set(t, ref);
+      if (t.length >= 2 && t !== c.id && !personAliasMap.has(t) && !storyAliasMap.has(t)) {
+        cardAliasMap.set(t, ref);
       }
     });
   });
 
-  // 4. 注册关联外部项目与专栏
-  (DATA.meta?.projectLinks || []).forEach((proj, idx) => {
+  // 4. 关联外部项目与专栏
+  (DATA.meta.projectLinks || []).forEach((proj, idx) => {
+    const ref = { kind: 'project', item: proj, index: idx };
     const aliases = new Set([proj.name, ...(proj.aliases || [])]);
     aliases.forEach((a) => {
-      if (a && a.length >= 2 && !wikiAliasMap.has(a) && !articleTitleMap.has(a) && !personAliasMap.has(a)) {
+      if (!a) return;
+      if (!exactTargetMap.has(a)) exactTargetMap.set(a, ref);
+      if (a.length >= 2 && !personAliasMap.has(a) && !storyAliasMap.has(a) && !cardAliasMap.has(a)) {
         projectAliasMap.set(a, idx);
       }
     });
   });
 
-  // 5. 合并按长度降序生成单次扫描正则
+  // 5. 合并最长优先自动互链正则
   const tokens = [
-    ...Array.from(wikiAliasMap.keys()),
-    ...Array.from(articleTitleMap.keys()),
     ...Array.from(personAliasMap.keys()),
+    ...Array.from(storyAliasMap.keys()),
+    ...Array.from(cardAliasMap.keys()),
     ...Array.from(projectAliasMap.keys()),
   ]
     .filter((t) => t.length >= 2)
@@ -162,64 +295,120 @@ function buildCrossLinkIndex() {
 
   linkRegex = tokens.length ? new RegExp(`(${tokens.map(escapeRegex).join('|')})`, 'g') : null;
 
-  // 6. 汇总全库文档，为人物与自我词条建立双向引用
-  const allDocs = [
-    ...(DATA.wiki?.entries || []).map((w, idx) => ({
-      type: 'wiki', idx, title: w.title, label: '词条', text: (w.paragraphs || []).join('\n'),
+  // 6. 构建双向引用图（显式 [[双链]] + related + 自动别名）
+  const readableDocs = [
+    ...(DATA.cards || []).map((c, idx) => ({
+      kind: 'card',
+      type: c.type,
+      id: c.id,
+      idx,
+      title: c.title,
+      item: c,
+      plainText: stripWikilinks((c.paragraphs || []).join('\n')),
+      rawLinks: [...(c.wikiLinks || []).map((w) => w.target), ...(c.related || [])],
     })),
-    ...(DATA.chronicle?.chapters || []).map((c, idx) => ({
-      type: 'chronicle', idx, title: c.title, label: '编年史', text: (c.paragraphs || []).join('\n'),
-    })),
-    ...(DATA.topics?.essays || []).map((e, idx) => ({
-      type: 'topics', idx, title: e.title, label: '专题志', text: (e.paragraphs || []).join('\n'),
+    ...(DATA.stories || []).map((st, idx) => ({
+      kind: 'story',
+      type: 'story',
+      id: st.id,
+      idx,
+      title: st.title,
+      item: st,
+      plainText: stripWikilinks((st.paragraphs || []).join('\n')),
+      rawLinks: [...(st.wikiLinks || []).map((w) => w.target), ...(st.related || [])],
     })),
   ];
 
-  (DATA.people || []).forEach((p, idx) => {
-    const myAliases = Array.from(personAliasMap.entries())
-      .filter(([, pIdx]) => pIdx === idx)
-      .map(([alias]) => alias);
+  // 清空旧反链
+  readableDocs.forEach((d) => {
+    d.item._explicitRefs = [];
+    d.item._backlinks = [];
+  });
+  const backlinkMap = new Map(); // targetId -> Map(sourceId -> docRef)
+  const addBacklink = (targetId, sourceDoc) => {
+    if (!targetId || targetId === sourceDoc.id) return;
+    if (!backlinkMap.has(targetId)) backlinkMap.set(targetId, new Map());
+    backlinkMap.get(targetId).set(sourceDoc.id, {
+      kind: sourceDoc.kind,
+      type: sourceDoc.type,
+      id: sourceDoc.id,
+      idx: sourceDoc.idx,
+      title: sourceDoc.title,
+    });
+  };
 
+  for (const doc of readableDocs) {
+    const seenOut = new Set();
+    // 显式 [[双链]] + related
+    for (const rawTarget of doc.rawLinks) {
+      const target = exactTargetMap.get(rawTarget);
+      if (!target || target.kind === 'project') continue;
+      if (target.kind === 'person') continue;
+      if (target.item.id === doc.id || seenOut.has(target.item.id)) continue;
+      seenOut.add(target.item.id);
+      doc.item._explicitRefs.push({
+        kind: target.kind,
+        type: target.item.type,
+        id: target.item.id,
+        idx: target.index,
+        title: target.item.title,
+      });
+      addBacklink(target.item.id, doc);
+    }
+
+    // 自动词条/故事别名命中也记为反向引用（避免漏掉自然行文引用）
+    for (const [alias, target] of [...storyAliasMap.entries(), ...cardAliasMap.entries()]) {
+      if (target.item.id === doc.id) continue;
+      if (doc.plainText.includes(alias)) {
+        addBacklink(target.item.id, doc);
+      }
+    }
+  }
+
+  readableDocs.forEach((doc) => {
+    const incoming = backlinkMap.get(doc.id);
+    doc.item._backlinks = incoming ? Array.from(incoming.values()) : [];
+  });
+
+  // 为人物传构建全库自动反链（显式引用 + 自动别名命中）
+  const personAliasesByIdx = new Map();
+  for (const [alias, pIdx] of personAliasMap.entries()) {
+    if (!personAliasesByIdx.has(pIdx)) personAliasesByIdx.set(pIdx, []);
+    personAliasesByIdx.get(pIdx).push(alias);
+  }
+
+  (DATA.people || []).forEach((p, pIdx) => {
+    const myAliases = personAliasesByIdx.get(pIdx) || [p.name];
     const matchedRefs = [];
     const seen = new Set();
-    for (const doc of allDocs) {
-      if (myAliases.some((al) => doc.text.includes(al))) {
-        const key = `${doc.type}:${doc.idx}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          matchedRefs.push({ type: doc.type, idx: doc.idx, title: doc.title });
+    for (const doc of readableDocs) {
+      const hitExplicit = doc.rawLinks.some((t) => {
+        const resolved = exactTargetMap.get(t);
+        return resolved && resolved.kind === 'person' && resolved.index === pIdx;
+      });
+      const hitText = myAliases.some((al) => doc.plainText.includes(al));
+      if (hitExplicit || hitText) {
+        if (!seen.has(doc.id)) {
+          seen.add(doc.id);
+          matchedRefs.push({
+            kind: doc.kind,
+            type: doc.type,
+            id: doc.id,
+            idx: doc.idx,
+            title: doc.title,
+          });
         }
       }
     }
     p._autoRefs = matchedRefs;
   });
-
-  (DATA.wiki?.entries || []).forEach((w, idx) => {
-    const myAliases = Array.from(wikiAliasMap.entries())
-      .filter(([, target]) => target.index === idx)
-      .map(([alias]) => alias);
-
-    const backlinks = [];
-    const seen = new Set();
-    for (const doc of allDocs) {
-      if (doc.type === 'wiki' && doc.idx === idx) continue;
-      if (myAliases.some((al) => doc.text.includes(al))) {
-        const key = `${doc.type}:${doc.idx}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          backlinks.push({ type: doc.type, idx: doc.idx, title: doc.title, label: doc.label });
-        }
-      }
-    }
-    w._backlinks = backlinks;
-  });
 }
 
 function getMatchedProjects(item) {
-  const projects = DATA.meta?.projectLinks || [];
+  const projects = DATA.meta.projectLinks || [];
   if (!projects.length || !item) return [];
-  const text = `${(item.paragraphs || []).join('\n')}\n${item.personalSummary || ''}`;
-  const explicit = new Set(item.relatedProjects || []);
+  const text = `${stripWikilinks((item.paragraphs || []).join('\n'))}\n${item.summary || item.tagline || ''}`;
+  const explicit = new Set(item.related || []);
   return projects.filter((proj) => {
     if (explicit.has(proj.name)) return true;
     const aliases = [proj.name, ...(proj.aliases || [])];
@@ -236,50 +425,87 @@ function renderProjectRefLinks(projects) {
     .join('');
 }
 
-function linkifySegment(segment, currentTitle) {
-  if (!linkRegex) return segment;
-  return segment.replace(linkRegex, (match) => {
-    if (wikiAliasMap.has(match)) {
-      const target = wikiAliasMap.get(match);
-      const targetObj = DATA.wiki.entries[target.index];
-      if (!targetObj || targetObj.title === currentTitle) return match;
-      return `<button type="button" class="inline-link wiki-link" data-link-type="wiki" data-link-idx="${target.index}" title="查看自我词条：${escapeHtml(targetObj.title)}">${match}</button>`;
-    }
-    if (articleTitleMap.has(match)) {
-      const target = articleTitleMap.get(match);
-      const targetObj = DATA.topics.essays[target.index];
-      if (!targetObj || targetObj.title === currentTitle) return match;
-      return `<button type="button" class="inline-link article-link" data-link-type="topics" data-link-idx="${target.index}" title="跳转至《${escapeHtml(targetObj.title)}》">${match}</button>`;
-    }
+// ---------- 两阶段安全富文本与互链渲染 ----------
+function renderExplicitTarget(targetName, labelText, selfId) {
+  const target = exactTargetMap.get(targetName);
+  const safeLabel = escapeHtml(labelText);
+  if (!target) return `<span class="unresolved-link">${safeLabel}</span>`;
+  if (target.kind === 'project') {
+    const proj = target.item;
+    if (!proj?.url) return safeLabel;
+    return `<a class="inline-link project-link" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener noreferrer" title="打开${escapeHtml(proj.kind || '项目')}：${escapeHtml(proj.name)}">${safeLabel}</a>`;
+  }
+  if (target.item.id === selfId) return safeLabel;
+  if (target.kind === 'person') {
+    return `<button type="button" class="inline-link person-link" data-person-idx="${target.index}" title="在人物传中查看 ${escapeHtml(target.item.name)}">${safeLabel}</button>`;
+  }
+  const tMeta = typeInfo(target.item.type);
+  return `<button type="button" class="inline-link wiki-link" data-open-id="${escapeHtml(target.item.id)}" title="打开${tMeta.fullLabel}：${escapeHtml(target.item.title)}">${safeLabel}</button>`;
+}
+
+function linkifyPlainSegment(escapedSegment, selfId) {
+  if (!linkRegex || !escapedSegment) return escapedSegment;
+  return escapedSegment.replace(linkRegex, (match) => {
     if (personAliasMap.has(match)) {
       const pIdx = personAliasMap.get(match);
       const person = DATA.people[pIdx];
+      if (!person || person.id === selfId) return match;
       return `<button type="button" class="inline-link person-link" data-person-idx="${pIdx}" title="在人物传中查看 ${escapeHtml(person.name)}">${match}</button>`;
     }
+    if (storyAliasMap.has(match)) {
+      const target = storyAliasMap.get(match);
+      if (!target || target.item.id === selfId) return match;
+      return `<button type="button" class="inline-link article-link" data-open-id="${escapeHtml(target.item.id)}" title="阅读故事《${escapeHtml(target.item.title)}》">${match}</button>`;
+    }
+    if (cardAliasMap.has(match)) {
+      const target = cardAliasMap.get(match);
+      if (!target || target.item.id === selfId) return match;
+      const tMeta = typeInfo(target.item.type);
+      return `<button type="button" class="inline-link wiki-link" data-open-id="${escapeHtml(target.item.id)}" title="打开${tMeta.fullLabel}：${escapeHtml(target.item.title)}">${match}</button>`;
+    }
     if (projectAliasMap.has(match)) {
-      const proj = (DATA.meta?.projectLinks || [])[projectAliasMap.get(match)];
-      if (!proj || !proj.url) return match;
+      const proj = DATA.meta.projectLinks[projectAliasMap.get(match)];
+      if (!proj?.url) return match;
       return `<a class="inline-link project-link" href="${escapeHtml(proj.url)}" target="_blank" rel="noopener noreferrer" title="打开${escapeHtml(proj.kind || '项目')}：${escapeHtml(proj.name)}">${match}</a>`;
     }
     return match;
   });
 }
 
-function renderRichParagraph(text, currentTitle) {
-  const escaped = escapeHtml(text);
-  const parts = escaped.split(/(\*\*.+?\*\*)/g);
+function renderFormattedPlain(rawChunk, selfId) {
+  const escaped = escapeHtml(rawChunk);
+  // 支持 **加粗** 与整段/行内 *斜体*
+  const parts = escaped.split(/(\*\*.+?\*\*|\*[^*\n]+?\*)/g);
   return parts
     .map((part) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
-        const inner = part.slice(2, -2);
-        return `<strong>${linkifySegment(inner, currentTitle)}</strong>`;
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return `<strong>${linkifyPlainSegment(part.slice(2, -2), selfId)}</strong>`;
       }
-      return linkifySegment(part, currentTitle);
+      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+        return `<em>${linkifyPlainSegment(part.slice(1, -1), selfId)}</em>`;
+      }
+      return linkifyPlainSegment(part, selfId);
     })
     .join('');
 }
 
-// ---------- 初始化总览头部与统计 ----------
+function renderRichParagraph(text, selfId) {
+  const str = String(text ?? '');
+  const tokens = str.split(/(\[\[[^\]|]+(?:\|[^\]]+)?\]\])/g);
+  return tokens
+    .map((tok) => {
+      const m = tok.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/);
+      if (m) {
+        const target = m[1].trim();
+        const label = (m[2] || target).trim();
+        return renderExplicitTarget(target, label, selfId);
+      }
+      return renderFormattedPlain(tok, selfId);
+    })
+    .join('');
+}
+
+// ---------- 初始化头部统计 ----------
 function initMeta() {
   const titleEl = document.getElementById('overview-title');
   const epigraphEl = document.getElementById('heroEpigraph');
@@ -294,32 +520,11 @@ function initMeta() {
   if (recipientEl) recipientEl.textContent = DATA.meta.recipient || '';
   if (subtitleEl) subtitleEl.textContent = DATA.meta.subtitle || '';
 
-  const wikiEntries = DATA.wiki?.entries || [];
-  const chapters = DATA.chronicle?.chapters || [];
-  const topics = DATA.topics?.essays || [];
-  const people = DATA.people || [];
-
-  const wikiChars = wikiEntries.reduce((s, w) => s + (w.charCount || 0), 0);
-  const chronicleChars = chapters.reduce((s, c) => s + (c.charCount || 0), 0);
-  const topicChars = topics.reduce((s, t) => s + (t.charCount || 0), 0);
-
   if (statsEl) {
+    const m = DATA.meta;
     statsEl.textContent =
-      `自我词条 ${wikiEntries.length} 条 · 编年史 ${chapters.length} 章 · 专题志 ${topics.length} 篇 · 人物传 ${people.length} 位 · 共 ${formatChars(DATA.meta.totalChars)}`;
+      `事件 ${m.eventCount} · 观点 ${m.thoughtCount} · 热爱 ${m.interestCount} · 人物 ${m.peopleCount} · 故事 ${m.storyCount} · 共 ${formatChars(m.totalChars)}`;
   }
-
-  const statWiki = document.getElementById('statWiki');
-  if (statWiki) {
-    statWiki.textContent = wikiChars
-      ? `${wikiEntries.length} 条 · ${formatChars(wikiChars)}`
-      : `${wikiEntries.length} 条模板`;
-  }
-  const statChronicle = document.getElementById('statChronicle');
-  if (statChronicle) statChronicle.textContent = `${chapters.length} 章 · ${formatChars(chronicleChars)}`;
-  const statTopics = document.getElementById('statTopics');
-  if (statTopics) statTopics.textContent = `${topics.length} 篇 · ${formatChars(topicChars)}`;
-  const statPeople = document.getElementById('statPeople');
-  if (statPeople) statPeople.textContent = `${people.length} 位重要人物`;
 }
 
 // ---------- 视图切换 ----------
@@ -329,11 +534,7 @@ function switchView(viewName, { scroll = true } = {}) {
   const target = document.getElementById(`view-${viewName}`);
   if (target) target.classList.remove('hidden');
 
-  if (heroSection) {
-    heroSection.classList.toggle('hidden', viewName !== 'overview');
-  }
-
-  const navTarget = viewName === 'search' ? 'overview' : viewName;
+  const navTarget = viewName === 'search' ? 'me' : viewName;
   wikiSubnav?.querySelectorAll('.wiki-tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.nav === navTarget);
   });
@@ -371,90 +572,239 @@ function jumpToPerson(personIdx) {
   }
 }
 
-// ---------- 板块 1：自我词条 ----------
-function renderWikiFilters() {
-  const container = document.getElementById('wikiFilters');
+function jumpToFacet(facetName) {
+  closeReader();
+  if (searchInput) searchInput.value = '';
+  activeMeFacet = facetName;
+  activeMeType = 'all';
+  syncMeFilterButtons();
+  renderMeCards();
+  switchView('me', { scroll: false });
+  if (location.hash !== '#me') {
+    history.replaceState(history.state, '', '#me');
+  }
+  document.getElementById('meCardsContainer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- 板块 1：关于我（横向切面并联视图） ----------
+function cardMatchesMeType(card, typeFilter) {
+  if (typeFilter === 'all') return true;
+  if (typeFilter === 'core') return card.type === 'thought' || card.type === 'interest';
+  return card.type === typeFilter;
+}
+
+function syncMeFilterButtons() {
+  document.querySelectorAll('#meFacetFilters .pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.facet === activeMeFacet);
+  });
+  document.querySelectorAll('#meTypeFilters .pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.type === activeMeType);
+  });
+}
+
+function renderMeFacetFilters() {
+  const container = document.getElementById('meFacetFilters');
   if (!container) return;
-  const defaults = ['特质与自我', '观念与立场', '兴趣与热爱', '审美与原则'];
-  const existing = (DATA.wiki?.entries || []).map((w) => w.category).filter(Boolean);
-  const categories = ['全部', ...new Set([...defaults, ...existing].filter((c) => c === '全部' || existing.includes(c)))];
 
-  if (!categories.includes(activeWikiCategory)) activeWikiCategory = '全部';
-  container.innerHTML = categories
-    .map(
-      (cat) =>
-        `<button type="button" class="pill ${cat === activeWikiCategory ? 'active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`
-    )
-    .join('');
+  const configured = (DATA.meta.facets || []).map((f) => f.name);
+  const dynamic = [...new Set((DATA.cards || []).flatMap((c) => c.facets || []))];
+  const facetNames = [...new Set([...configured, ...dynamic])];
 
+  const countForFacet = (name) =>
+    (DATA.cards || []).filter((c) => (c.facets || []).includes(name)).length;
+
+  const pills = [
+    `<button type="button" class="pill ${activeMeFacet === '全部' ? 'active' : ''}" data-facet="全部">全部切面</button>`,
+    ...facetNames.map(
+      (name) =>
+        `<button type="button" class="pill ${activeMeFacet === name ? 'active' : ''}" data-facet="${escapeHtml(name)}">${escapeHtml(name)} <span class="pill-count">${countForFacet(name)}</span></button>`
+    ),
+  ];
+
+  container.innerHTML = pills.join('');
   container.querySelectorAll('.pill').forEach((btn) => {
     btn.addEventListener('click', () => {
-      activeWikiCategory = btn.dataset.cat;
-      container.querySelectorAll('.pill').forEach((b) => b.classList.toggle('active', b === btn));
-      renderWiki();
+      const nextFacet = btn.dataset.facet;
+      activeMeFacet = nextFacet;
+      // 切到具体横向切面时，默认展示该切面下的全部关联卡片（观点+热爱+事件）以便并联讨论
+      if (nextFacet !== '全部' && activeMeType === 'core') {
+        activeMeType = 'all';
+      } else if (nextFacet === '全部' && activeMeType === 'all') {
+        activeMeType = 'core';
+      }
+      syncMeFilterButtons();
+      renderMeCards();
     });
   });
 }
 
-function renderWiki() {
-  const grid = document.getElementById('wikiGrid');
-  if (!grid) return;
-  const list = (DATA.wiki?.entries || [])
-    .map((w, origIdx) => ({ ...w, _origIdx: origIdx }))
-    .filter((w) => activeWikiCategory === '全部' || w.category === activeWikiCategory);
+function renderCardTile(card) {
+  const tMeta = typeInfo(card.type);
+  const eraObj = card.era ? eraById.get(card.era) : null;
+  const timeLabel = card.year || eraObj?.years || '';
+  const linkCount = (card._explicitRefs?.length || 0) + (card._backlinks?.length || 0);
+  const facetChips = (card.facets || [])
+    .slice(0, 2)
+    .map((f) => `<span class="wiki-alias">${escapeHtml(f)}</span>`)
+    .join('');
 
-  if (!list.length) {
-    grid.innerHTML = '<div class="search-item"><p>暂无自我词条，请在 <code>meta_obsidian/app/personal_wiki/wiki/</code> 中添加。</p></div>';
+  return `
+    <div class="wiki-card life-card" data-open-id="${escapeHtml(card.id)}" role="button" tabindex="0">
+      <div class="card-body">
+        <div class="wiki-card-head">
+          <span class="card-tag ${tMeta.badgeClass}">${escapeHtml(tMeta.label)}</span>
+          <div class="card-head-right">
+            ${timeLabel ? `<span class="card-year-chip">${escapeHtml(timeLabel)}</span>` : ''}
+            ${card.isDraft ? '<span class="wiki-draft-badge">待补充</span>' : ''}
+          </div>
+        </div>
+        <h3>${escapeHtml(card.title)}</h3>
+        <p class="wiki-summary">${escapeHtml(card.summary || '')}</p>
+        ${facetChips ? `<div class="wiki-alias-list">${facetChips}</div>` : ''}
+      </div>
+      <div class="card-footer">
+        <span>${formatChars(card.charCount)}${linkCount ? ` · ${linkCount} 条关联` : ''}</span>
+        <span class="read-more-link">展开卡片 →</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderMeCards() {
+  const container = document.getElementById('meCardsContainer');
+  if (!container) return;
+
+  const allCards = DATA.cards || [];
+  const filtered = allCards.filter((c) => {
+    const matchType = cardMatchesMeType(c, activeMeType);
+    const matchFacet = activeMeFacet === '全部' || (c.facets || []).includes(activeMeFacet);
+    return matchType && matchFacet;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML =
+      '<div class="search-item"><p>当前筛选下暂无卡片，可切换「卡片类型」查看包含事件在内的全部关联卡片。</p></div>';
     return;
   }
 
-  grid.innerHTML = list
-    .map((w) => {
-      const aliasesHtml = (w.aliases || []).length
-        ? `<div class="wiki-alias-list">${w.aliases.map((a) => `<span class="wiki-alias">${escapeHtml(a)}</span>`).join('')}</div>`
-        : '';
-      return `
-        <div class="wiki-card" data-idx="${w._origIdx}" role="button" tabindex="0">
-          <div class="card-body">
-            <div class="wiki-card-head">
-              <span class="card-tag">${escapeHtml(w.category || '自我')}</span>
-              ${w.isDraft ? '<span class="wiki-draft-badge">待补充</span>' : ''}
+  // 构建阅读上下文序列
+  const facetDefs = DATA.meta.facets || [];
+  const facetDescMap = new Map(facetDefs.map((f) => [f.name, f.desc || '']));
+  const orderedFacets = facetDefs.map((f) => f.name);
+  const extraFacets = [...new Set(filtered.flatMap((c) => c.facets || []))].filter((n) => !orderedFacets.includes(n));
+
+  let contextIds = [];
+  if (activeMeFacet === '全部') {
+    const sections = [];
+    const seenInAnyGroup = new Set();
+    const groups = [...orderedFacets, ...extraFacets];
+
+    for (const fname of groups) {
+      const groupCards = filtered.filter((c) => (c.facets || []).includes(fname));
+      if (!groupCards.length) continue;
+      groupCards.forEach((c) => seenInAnyGroup.add(c.id));
+      contextIds.push(...groupCards.map((c) => c.id));
+      const desc = facetDescMap.get(fname) || '';
+      sections.push(`
+        <section class="facet-group">
+          <div class="facet-group-head">
+            <div class="facet-group-title-wrap">
+              <h2 class="facet-group-title">${escapeHtml(fname)}</h2>
+              ${desc ? `<p class="facet-group-desc">${escapeHtml(desc)}</p>` : ''}
             </div>
-            <h3>${escapeHtml(w.title)}</h3>
-            <p class="wiki-summary">${escapeHtml(w.summary || '')}</p>
-            ${aliasesHtml}
+            <button type="button" class="ghost-btn facet-expand-btn" data-jump-facet="${escapeHtml(fname)}">并联查看该切面全部 →</button>
           </div>
-          <div class="card-footer">
-            <span>${w.isDraft ? `${(w.toc || []).length} 个结构节` : `${formatChars(w.charCount)}${w.updated ? ` · ${escapeHtml(w.updated)}` : ''}`}</span>
-            <span class="read-more-link">打开词条 →</span>
+          <div class="cards-grid">
+            ${groupCards.map(renderCardTile).join('')}
+          </div>
+        </section>
+      `);
+    }
+
+    const ungrouped = filtered.filter((c) => !seenInAnyGroup.has(c.id));
+    if (ungrouped.length) {
+      contextIds.push(...ungrouped.map((c) => c.id));
+      sections.push(`
+        <section class="facet-group">
+          <div class="facet-group-head">
+            <h2 class="facet-group-title">其他卡片</h2>
+          </div>
+          <div class="cards-grid">
+            ${ungrouped.map(renderCardTile).join('')}
+          </div>
+        </section>
+      `);
+    }
+
+    container.innerHTML = sections.join('');
+  } else {
+    contextIds = filtered.map((c) => c.id);
+    const desc = facetDescMap.get(activeMeFacet) || '';
+    container.innerHTML = `
+      <section class="facet-group">
+        <div class="facet-group-head">
+          <div class="facet-group-title-wrap">
+            <h2 class="facet-group-title">${escapeHtml(activeMeFacet)} · 共 ${filtered.length} 张卡片</h2>
+            ${desc ? `<p class="facet-group-desc">${escapeHtml(desc)}</p>` : ''}
           </div>
         </div>
-      `;
-    })
-    .join('');
+        <div class="cards-grid">
+          ${filtered.map(renderCardTile).join('')}
+        </div>
+      </section>
+    `;
+  }
 
-  grid.querySelectorAll('.wiki-card').forEach((card) => {
-    const open = () => openReader('wiki', Number(card.dataset.idx));
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        open();
-      }
-    });
+  // 去重上下文阅读队列
+  const uniqueContext = [...new Set(contextIds)];
+  bindCardOpenHandlers(container, uniqueContext);
+
+  container.querySelectorAll('.facet-expand-btn').forEach((btn) => {
+    btn.addEventListener('click', () => jumpToFacet(btn.dataset.jumpFacet));
   });
 }
 
-// ---------- 板块 2：编年史 ----------
-function renderChronicle() {
+// ---------- 板块 2：时间轴（15 时代双轨骨架 + 卡片流） ----------
+function itemMatchesTimelineFilter(item, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'event') return item.type === 'event';
+  if (filter === 'mind') return item.type === 'thought' || item.type === 'interest';
+  if (filter === 'story') return item.type === 'story';
+  return true;
+}
+
+function renderTimeline() {
   const ruler = document.getElementById('yearRuler');
   const container = document.getElementById('dualTimeline');
   if (!ruler || !container) return;
 
-  ruler.innerHTML = DATA.chronicle.chapters
+  const eras = DATA.meta.eras || [];
+  const allTimed = [
+    ...(DATA.cards || []).filter((c) => c.era),
+    ...(DATA.stories || []).filter((s) => s.era),
+  ];
+
+  // 按 era 分组并过滤
+  const rows = eras
+    .map((era) => {
+      const items = allTimed
+        .filter((item) => item.era === era.id && itemMatchesTimelineFilter(item, activeTimelineFilter))
+        .sort((a, b) => {
+          // 同年代下事件优先，其次故事/观点/热爱，保持原文件序
+          const rank = { event: 0, story: 1, thought: 2, interest: 3 };
+          const yA = parseInt((a.year || '').match(/\d{4}/)?.[0] || '9999', 10);
+          const yB = parseInt((b.year || '').match(/\d{4}/)?.[0] || '9999', 10);
+          if (yA !== yB) return yA - yB;
+          return (rank[a.type] ?? 9) - (rank[b.type] ?? 9);
+        });
+      return { era, items };
+    })
+    .filter(({ items }) => activeTimelineFilter === 'all' || activeTimelineFilter === 'event' || items.length > 0);
+
+  ruler.innerHTML = rows
     .map(
-      (ch) =>
-        `<button type="button" class="ruler-chip" data-target="${escapeHtml(ch.id)}">${escapeHtml(ch.years || ch.title)}</button>`
+      ({ era }) =>
+        `<button type="button" class="ruler-chip" data-target="${escapeHtml(era.id)}">${escapeHtml(era.years || era.title)}</button>`
     )
     .join('');
 
@@ -465,38 +815,55 @@ function renderChronicle() {
     });
   });
 
-  container.innerHTML = DATA.chronicle.chapters
-    .map((ch, idx) => {
-      const historyLis = (ch.historyEvents || [])
+  const timelineContextIds = [];
+
+  container.innerHTML = rows
+    .map(({ era, items }) => {
+      items.forEach((it) => timelineContextIds.push(it.id));
+      const historyLis = (era.historyEvents || [])
         .map((ev) => `<li>${escapeHtml(ev)}</li>`)
         .join('');
-      const matchedProjects = getMatchedProjects(ch);
-      const projectLinksHtml = matchedProjects.length
-        ? `<div class="ref-links card-project-links">${renderProjectRefLinks(matchedProjects)}</div>`
-        : '';
+
+      const cardsHtml = items.length
+        ? items
+            .map((it) => {
+              const tMeta = typeInfo(it.type);
+              const desc = it.summary || it.tagline || '';
+              return `
+                <div class="timeline-mini-card" data-open-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+                  <div class="card-top-meta">
+                    <div class="timeline-mini-badges">
+                      <span class="card-tag ${tMeta.badgeClass}">${escapeHtml(tMeta.label)}</span>
+                      ${it.year ? `<span class="card-year-chip">${escapeHtml(it.year)}</span>` : ''}
+                      ${it.location ? `<span class="mini-loc">${escapeHtml(it.location)}</span>` : ''}
+                    </div>
+                    <span>${formatChars(it.charCount)}</span>
+                  </div>
+                  <h3>${escapeHtml(it.title)}</h3>
+                  <p>${escapeHtml(desc)}</p>
+                </div>
+              `;
+            })
+            .join('')
+        : '<div class="timeline-empty-note">该时代暂无此类型卡片。</div>';
 
       return `
-        <div class="timeline-row" id="${escapeHtml(ch.id)}">
+        <div class="timeline-row" id="${escapeHtml(era.id)}">
           <div class="timeline-history">
             <div>
-              <span class="timeline-years-badge">${escapeHtml(ch.years)}</span>
-              ${ch.eraTag ? `<span class="timeline-era-tag">${escapeHtml(ch.eraTag)}</span>` : ''}
+              <span class="timeline-years-badge">${escapeHtml(era.years)}</span>
+              ${era.eraTag ? `<span class="timeline-era-tag">${escapeHtml(era.eraTag)}</span>` : ''}
             </div>
+            <div class="timeline-era-title">${escapeHtml(era.title)}</div>
+            ${era.location ? `<div class="timeline-era-loc">${escapeHtml(era.location)}</div>` : ''}
             <ul class="history-list">${historyLis}</ul>
           </div>
 
           <div class="timeline-node" aria-hidden="true"></div>
 
           <div class="timeline-personal-wrap">
-            <div class="personal-card" data-idx="${idx}" role="button" tabindex="0">
-              <div class="card-top-meta">
-                <span>${escapeHtml(ch.location || '')}</span>
-                <span>${formatChars(ch.charCount)}</span>
-              </div>
-              <h3>${escapeHtml(ch.title)}</h3>
-              <p>${escapeHtml(ch.personalSummary)}</p>
-              ${projectLinksHtml}
-              <span class="read-more-link">阅读全文 →</span>
+            <div class="timeline-card-stack">
+              ${cardsHtml}
             </div>
           </div>
         </div>
@@ -504,57 +871,10 @@ function renderChronicle() {
     })
     .join('');
 
-  container.querySelectorAll('.personal-card').forEach((card) => {
-    const open = () => openReader('chronicle', Number(card.dataset.idx));
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('a.project-ref')) return;
-      open();
-    });
-    card.addEventListener('keydown', (e) => {
-      if (e.target.closest('a.project-ref')) return;
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        open();
-      }
-    });
-  });
+  bindCardOpenHandlers(container, timelineContextIds);
 }
 
-// ---------- 板块 3：专题志 ----------
-function renderTopics() {
-  const grid = document.getElementById('topicsGrid');
-  if (!grid) return;
-  grid.innerHTML = DATA.topics.essays
-    .map(
-      (es, idx) => `
-        <div class="topic-card" data-idx="${idx}" role="button" tabindex="0">
-          <div class="card-body">
-            <span class="card-tag">${escapeHtml(es.category || '专题')}</span>
-            <h3>${escapeHtml(es.title)}</h3>
-            <p class="topic-tagline">${escapeHtml(es.tagline || '')}</p>
-          </div>
-          <div class="card-footer">
-            <span>${formatChars(es.charCount)}${es.toc && es.toc.length ? ` · ${es.toc.length} 章` : ''}</span>
-            <span class="read-more-link">阅读 →</span>
-          </div>
-        </div>
-      `
-    )
-    .join('');
-
-  grid.querySelectorAll('.topic-card').forEach((card) => {
-    const open = () => openReader('topics', Number(card.dataset.idx));
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        open();
-      }
-    });
-  });
-}
-
-// ---------- 板块 4：人物传 ----------
+// ---------- 板块 3：人物 ----------
 function renderPeople() {
   const grid = document.getElementById('peopleGrid');
   if (!grid) return;
@@ -572,15 +892,15 @@ function renderPeople() {
             <span class="person-tag">${escapeHtml(p.relation)}</span>
           </div>
           <div class="person-role">${escapeHtml(p.role)}</div>
-          <p class="person-note">${escapeHtml(p.note)}</p>
+          <p class="person-note">${renderRichParagraph(p.note, p.id)}</p>
           ${
             refs.length
               ? `<div class="ref-links">
                   ${refs
-                    .map(
-                      (r) =>
-                        `<button type="button" class="ref-btn" data-ref-type="${escapeHtml(r.type)}" data-ref-idx="${r.idx}">${escapeHtml(r.title)}</button>`
-                    )
+                    .map((r) => {
+                      const tMeta = typeInfo(r.type);
+                      return `<button type="button" class="ref-btn" data-open-id="${escapeHtml(r.id)}">${escapeHtml(tMeta.label)} · ${escapeHtml(r.title)}</button>`;
+                    })
                     .join('')}
                  </div>`
               : ''
@@ -590,15 +910,64 @@ function renderPeople() {
     })
     .join('');
 
-  grid.querySelectorAll('.ref-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openReader(btn.dataset.refType, Number(btn.dataset.refIdx));
+  grid.querySelectorAll('.person-link').forEach((btn) => {
+    btn.addEventListener('click', () => jumpToPerson(Number(btn.dataset.personIdx)));
+  });
+  grid.querySelectorAll('[data-open-id]').forEach((btn) => {
+    btn.addEventListener('click', () => openReaderById(btn.dataset.openId));
+  });
+}
+
+// ---------- 板块 4：故事 ----------
+function renderStories() {
+  const grid = document.getElementById('storiesGrid');
+  if (!grid) return;
+  const stories = DATA.stories || [];
+  const contextIds = stories.map((s) => s.id);
+
+  grid.innerHTML = stories
+    .map(
+      (es) => `
+        <div class="topic-card" data-open-id="${escapeHtml(es.id)}" role="button" tabindex="0">
+          <div class="card-body">
+            <div class="wiki-card-head">
+              <span class="card-tag badge-story">${escapeHtml(es.category || '专题故事')}</span>
+              ${es.year ? `<span class="card-year-chip">${escapeHtml(es.year)}</span>` : ''}
+            </div>
+            <h3>${escapeHtml(es.title)}</h3>
+            <p class="topic-tagline">${escapeHtml(es.tagline || '')}</p>
+          </div>
+          <div class="card-footer">
+            <span>${formatChars(es.charCount)}${es.toc && es.toc.length ? ` · ${es.toc.length} 章` : ''}</span>
+            <span class="read-more-link">阅读长文 →</span>
+          </div>
+        </div>
+      `
+    )
+    .join('');
+
+  bindCardOpenHandlers(grid, contextIds);
+}
+
+function bindCardOpenHandlers(root, contextIds) {
+  root.querySelectorAll('[data-open-id]').forEach((el) => {
+    const open = () => openReaderById(el.dataset.openId, contextIds);
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('a, button')) return;
+      open();
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target.closest('a, button')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
     });
   });
 }
 
-// ---------- 沉浸式阅读器（支持词条/编年史/专题与全库互链） ----------
-function renderReaderBlocks(blocks, title) {
+// ---------- 极简阅读器（支持卡片/故事与三重互链） ----------
+function renderReaderBlocks(blocks, selfId) {
   const html = [];
   let listOpen = false;
   const closeList = () => {
@@ -613,7 +982,7 @@ function renderReaderBlocks(blocks, title) {
         html.push('<ul class="reader-list">');
         listOpen = true;
       }
-      html.push(`<li>${renderRichParagraph(b.text, title)}</li>`);
+      html.push(`<li>${renderRichParagraph(b.text, selfId)}</li>`);
       continue;
     }
     closeList();
@@ -621,48 +990,77 @@ function renderReaderBlocks(blocks, title) {
       html.push(`<h2 id="${escapeHtml(b.id || '')}">${escapeHtml(b.text)}</h2>`);
     } else if (b.type === 'h3') {
       html.push(`<h3>${escapeHtml(b.text)}</h3>`);
+    } else if (b.type === 'quote') {
+      html.push(`<blockquote class="reader-quote">${renderRichParagraph(b.text, selfId)}</blockquote>`);
+    } else if (b.type === 'hr') {
+      html.push('<hr class="reader-hr">');
     } else {
-      html.push(`<p>${renderRichParagraph(b.text, title)}</p>`);
+      html.push(`<p>${renderRichParagraph(b.text, selfId)}</p>`);
     }
   }
   closeList();
   return html.join('');
 }
 
-function openReader(type, index) {
-  currentReaderType = type;
-  if (type === 'wiki') currentReaderList = DATA.wiki.entries;
-  else if (type === 'chronicle') currentReaderList = DATA.chronicle.chapters;
-  else currentReaderList = DATA.topics.essays;
+function openReaderById(id, contextIds = null) {
+  const entry = entityById.get(id);
+  if (!entry) return;
+  if (entry.kind === 'person') {
+    jumpToPerson(entry.index);
+    return;
+  }
 
-  currentReaderIndex = index;
-  const item = currentReaderList[index];
-  if (!item) return;
+  if (Array.isArray(contextIds) && contextIds.includes(id)) {
+    currentReaderList = contextIds.slice();
+  } else if (!currentReaderList.includes(id)) {
+    currentReaderList =
+      entry.kind === 'story'
+        ? (DATA.stories || []).map((s) => s.id)
+        : (DATA.cards || []).filter((c) => c.type === entry.item.type).map((c) => c.id);
+  }
 
-  const crumbText =
-    type === 'wiki'
-      ? `自我词条 · ${item.category || '自我'}`
-      : type === 'chronicle'
-        ? '编年史'
-        : `专题志 · ${item.category || ''}`;
+  currentReaderIndex = currentReaderList.indexOf(id);
+  const item = entry.item;
+  const tMeta = typeInfo(item.type);
+  const eraObj = item.era ? eraById.get(item.era) : null;
 
-  document.getElementById('readerCrumb').textContent = crumbText;
+  document.getElementById('readerCrumb').textContent =
+    entry.kind === 'story' ? `故事 · ${item.category || '专题故事'}` : tMeta.fullLabel;
   document.getElementById('readerChars').textContent = item.isDraft ? '待补充' : formatChars(item.charCount);
+
+  const timeParts = [item.year, eraObj ? `${eraObj.title}（${eraObj.years}）` : ''].filter(Boolean);
   document.getElementById('readerYears').textContent =
-    type === 'wiki' ? (item.updated ? `更新于 ${item.updated}` : item.category || '') : (item.years || item.category || '');
+    timeParts.join(' · ') || (item.updated ? `更新于 ${item.updated}` : '');
   document.getElementById('readerTitle').textContent = item.title;
   document.getElementById('readerLocation').textContent =
-    type === 'wiki' ? (item.summary || '') : (item.location || item.tagline || '');
+    [item.location, entry.kind === 'story' ? item.tagline : ''].filter(Boolean).join(' · ');
 
+  // 切面胶囊（可点击直接回「关于我」并联浏览）
+  const facetsEl = document.getElementById('readerFacets');
+  if (item.facets && item.facets.length > 0) {
+    facetsEl.classList.remove('hidden');
+    facetsEl.innerHTML = item.facets
+      .map((f) => `<button type="button" class="reader-facet-chip" data-jump-facet="${escapeHtml(f)}"># ${escapeHtml(f)}</button>`)
+      .join('');
+    facetsEl.querySelectorAll('[data-jump-facet]').forEach((btn) => {
+      btn.addEventListener('click', () => jumpToFacet(btn.dataset.jumpFacet));
+    });
+  } else {
+    facetsEl.classList.add('hidden');
+    facetsEl.innerHTML = '';
+  }
+
+  // 同时代大历史背景
   const eraBox = document.getElementById('readerEraBox');
   const eraList = document.getElementById('readerEraList');
-  if (item.historyEvents && item.historyEvents.length > 0) {
+  if (eraObj && eraObj.historyEvents && eraObj.historyEvents.length > 0) {
     eraBox.classList.remove('hidden');
-    eraList.innerHTML = item.historyEvents.map((ev) => `<li>${escapeHtml(ev)}</li>`).join('');
+    eraList.innerHTML = eraObj.historyEvents.map((ev) => `<li>${escapeHtml(ev)}</li>`).join('');
   } else {
     eraBox.classList.add('hidden');
   }
 
+  // 章节目录
   const tocBox = document.getElementById('readerToc');
   const tocList = document.getElementById('readerTocList');
   if (item.toc && item.toc.length > 0) {
@@ -680,79 +1078,79 @@ function openReader(type, index) {
     tocBox.classList.add('hidden');
   }
 
+  // 正文渲染
   const contentEl = document.getElementById('readerContent');
   const draftNotice = item.isDraft
-    ? '<p class="reader-draft-note">该词条模板已就绪，正文待你在 Obsidian（<code>app/personal_wiki/wiki/</code>）中补充。</p>'
+    ? '<p class="reader-draft-note">该卡片骨架已就绪，正文待你在 Obsidian 中补充。</p>'
     : '';
 
   if (item.blocks && item.blocks.length > 0) {
-    contentEl.innerHTML = draftNotice + renderReaderBlocks(item.blocks, item.title);
+    contentEl.innerHTML = draftNotice + renderReaderBlocks(item.blocks, item.id);
   } else {
-    contentEl.innerHTML = draftNotice + (item.paragraphs || [])
-      .map((p) => `<p>${renderRichParagraph(p, item.title)}</p>`)
-      .join('');
+    contentEl.innerHTML =
+      draftNotice +
+      (item.paragraphs || []).map((p) => `<p>${renderRichParagraph(p, item.id)}</p>`).join('');
   }
 
   contentEl.querySelectorAll('.person-link').forEach((btn) => {
     btn.addEventListener('click', () => jumpToPerson(Number(btn.dataset.personIdx)));
   });
-  contentEl.querySelectorAll('.wiki-link, .article-link').forEach((btn) => {
-    btn.addEventListener('click', () => openReader(btn.dataset.linkType, Number(btn.dataset.linkIdx)));
+  contentEl.querySelectorAll('[data-open-id]').forEach((btn) => {
+    btn.addEventListener('click', () => openReaderById(btn.dataset.openId));
   });
 
-  // 文末汇总关联词条、提及人物、反向引用与外部项目
-  const fullText = (item.paragraphs || []).join('\n');
+  // 文末三重双向关联汇总
+  const plainText = stripWikilinks((item.paragraphs || []).join('\n'));
+  const explicitRefs = item._explicitRefs || [];
+  const backlinks = (item._backlinks || []).filter((b) => !explicitRefs.some((e) => e.id === b.id));
   const mentionedPeople = (DATA.people || [])
     .map((p, idx) => ({ p, idx }))
     .filter(({ idx }) =>
-      Array.from(personAliasMap.entries()).some(([alias, pIdx]) => pIdx === idx && fullText.includes(alias))
+      Array.from(personAliasMap.entries()).some(([alias, pIdx]) => pIdx === idx && plainText.includes(alias)) ||
+      (item.wikiLinks || []).some((wl) => {
+        const resolved = exactTargetMap.get(wl.target);
+        return resolved && resolved.kind === 'person' && resolved.index === idx;
+      })
     );
-  const mentionedWikis = (DATA.wiki?.entries || [])
-    .map((w, idx) => ({ w, idx }))
-    .filter(({ w, idx }) =>
-      !(type === 'wiki' && idx === index) &&
-      Array.from(wikiAliasMap.entries()).some(([alias, target]) => target.index === idx && fullText.includes(alias))
-    );
-  const backlinks = type === 'wiki' ? (item._backlinks || []) : [];
   const matchedProjects = getMatchedProjects(item);
 
   const mentionsBox = document.getElementById('readerMentions');
   const mentionsList = document.getElementById('readerMentionsList');
-  if (mentionedWikis.length > 0 || mentionedPeople.length > 0 || backlinks.length > 0 || matchedProjects.length > 0) {
+  if (explicitRefs.length || backlinks.length || mentionedPeople.length || matchedProjects.length) {
     mentionsBox.classList.remove('hidden');
-    const wikiHtml = mentionedWikis
+    const outHtml = explicitRefs
       .map(
-        ({ w, idx }) =>
-          `<button type="button" class="ref-btn wiki-ref" data-link-type="wiki" data-link-idx="${idx}">词条 · ${escapeHtml(w.title)}</button>`
+        (r) =>
+          `<button type="button" class="ref-btn wiki-ref" data-open-id="${escapeHtml(r.id)}">关联 · ${escapeHtml(typeInfo(r.type).label)} · ${escapeHtml(r.title)}</button>`
+      )
+      .join('');
+    const backHtml = backlinks
+      .map(
+        (b) =>
+          `<button type="button" class="ref-btn" data-open-id="${escapeHtml(b.id)}">反链 · ${escapeHtml(typeInfo(b.type).label)} · ${escapeHtml(b.title)}</button>`
       )
       .join('');
     const peopleHtml = mentionedPeople
       .map(
         ({ p, idx }) =>
-          `<button type="button" class="ref-btn person-ref" data-person-idx="${idx}">人物传 · ${escapeHtml(p.name)}</button>`
-      )
-      .join('');
-    const backlinksHtml = backlinks
-      .map(
-        (b) =>
-          `<button type="button" class="ref-btn" data-link-type="${escapeHtml(b.type)}" data-link-idx="${b.idx}">反链 · ${escapeHtml(b.label)} · ${escapeHtml(b.title)}</button>`
+          `<button type="button" class="ref-btn person-ref" data-person-idx="${idx}">人物 · ${escapeHtml(p.name)}</button>`
       )
       .join('');
     const projectsHtml = renderProjectRefLinks(matchedProjects);
-    mentionsList.innerHTML = wikiHtml + peopleHtml + backlinksHtml + projectsHtml;
 
+    mentionsList.innerHTML = outHtml + backHtml + peopleHtml + projectsHtml;
     mentionsList.querySelectorAll('[data-person-idx]').forEach((btn) => {
       btn.addEventListener('click', () => jumpToPerson(Number(btn.dataset.personIdx)));
     });
-    mentionsList.querySelectorAll('[data-link-type]').forEach((btn) => {
-      btn.addEventListener('click', () => openReader(btn.dataset.linkType, Number(btn.dataset.linkIdx)));
+    mentionsList.querySelectorAll('[data-open-id]').forEach((btn) => {
+      btn.addEventListener('click', () => openReaderById(btn.dataset.openId));
     });
   } else {
     mentionsBox.classList.add('hidden');
   }
 
-  prevArticleBtn.disabled = index <= 0;
-  nextArticleBtn.disabled = index >= currentReaderList.length - 1;
+  prevArticleBtn.disabled = currentReaderIndex <= 0;
+  nextArticleBtn.disabled = currentReaderIndex < 0 || currentReaderIndex >= currentReaderList.length - 1;
 
   readerModal.classList.remove('hidden');
   document.body.classList.add('reader-open');
@@ -775,34 +1173,53 @@ function runSearch(query) {
   const lowerQ = q.toLowerCase();
   const matches = [];
 
-  const scan = (type, label, items, summaryProp) => {
-    items.forEach((item, idx) => {
-      const hitParas = (item.paragraphs || []).filter((p) => p.toLowerCase().includes(lowerQ));
-      const metaHay = `${item.title} ${item[summaryProp] || ''} ${(item.aliases || []).join(' ')}`.toLowerCase();
+  const scanItems = (items) => {
+    items.forEach((item) => {
+      const tMeta = typeInfo(item.type);
+      const plainParas = (item.paragraphs || []).map(stripWikilinks);
+      const hitParas = plainParas.filter((p) => p.toLowerCase().includes(lowerQ));
+      const metaHay = [
+        item.title,
+        item.summary || item.tagline || '',
+        item.year || '',
+        item.location || '',
+        ...(item.facets || []),
+        ...(item.aliases || []),
+      ]
+        .join(' ')
+        .toLowerCase();
       if (metaHay.includes(lowerQ) || hitParas.length > 0) {
-        const snippetSource = hitParas[0] || item[summaryProp] || (item.paragraphs || [])[0] || '';
+        const snippetSource = hitParas[0] || item.summary || item.tagline || plainParas[0] || '';
         const pos = snippetSource.toLowerCase().indexOf(lowerQ);
         let snippet = snippetSource;
         if (pos > 40) snippet = '…' + snippetSource.slice(pos - 35);
         if (snippet.length > 150) snippet = snippet.slice(0, 150) + '…';
-        matches.push({ type, label, idx, title: item.title, snippet, count: hitParas.length || 1 });
+        matches.push({
+          kind: item.type === 'story' ? 'story' : 'card',
+          id: item.id,
+          label: tMeta.fullLabel,
+          title: item.title,
+          snippet,
+          count: hitParas.length || 1,
+        });
       }
     });
   };
 
-  scan('wiki', '自我词条', DATA.wiki?.entries || [], 'summary');
-  scan('chronicle', '编年史', DATA.chronicle?.chapters || [], 'personalSummary');
-  scan('topics', '专题志', DATA.topics?.essays || [], 'tagline');
+  scanItems(DATA.cards || []);
+  scanItems(DATA.stories || []);
 
   (DATA.people || []).forEach((p, idx) => {
-    const hay = `${p.name} ${p.role} ${p.note} ${(p.aliases || []).join(' ')}`.toLowerCase();
+    const plainNote = stripWikilinks(p.note);
+    const hay = `${p.name} ${p.role} ${plainNote} ${(p.aliases || []).join(' ')}`.toLowerCase();
     if (hay.includes(lowerQ)) {
       matches.push({
-        type: 'person',
-        label: '人物传',
+        kind: 'person',
         idx,
-        title: `${p.name} · ${p.role}`,
-        snippet: p.note,
+        id: p.id,
+        label: '人物传',
+        title: `${p.name}${p.role ? ` · ${p.role}` : ''}`,
+        snippet: plainNote,
         count: 1,
       });
     }
@@ -812,7 +1229,7 @@ function runSearch(query) {
   document.getElementById('searchSummary').textContent = `关键词 “${q}” 共命中 ${matches.length} 项`;
 
   const resultsEl = document.getElementById('searchResults');
-  if (matches.length === 0) {
+  if (!matches.length) {
     resultsEl.innerHTML = `<div class="search-item"><p>未找到包含 “${escapeHtml(q)}” 的内容。</p></div>`;
     return;
   }
@@ -823,6 +1240,8 @@ function runSearch(query) {
       .split(regex)
       .map((part, i) => (i % 2 === 0 ? escapeHtml(part) : `<mark>${escapeHtml(part)}</mark>`))
       .join('');
+
+  const matchCardIds = matches.filter((m) => m.kind !== 'person').map((m) => m.id);
 
   resultsEl.innerHTML = matches
     .map(
@@ -839,37 +1258,51 @@ function runSearch(query) {
   resultsEl.querySelectorAll('.search-item').forEach((el) => {
     el.addEventListener('click', () => {
       const m = matches[Number(el.dataset.match)];
-      if (m.type === 'person') jumpToPerson(m.idx);
-      else openReader(m.type, m.idx);
+      if (m.kind === 'person') jumpToPerson(m.idx);
+      else openReaderById(m.id, matchCardIds);
     });
   });
 }
 
-// ---------- Hash 路由 ----------
+// ---------- Hash 路由（含旧书签平滑兼容） ----------
 function applyRouteFromHash({ scroll = true } = {}) {
   const hash = location.hash;
-  const rec = hash.match(recordPattern);
-  if (rec) {
-    const rawType = rec[1];
-    const index = Number(rec[2]);
-    const type = rawType === 'books' ? 'topics' : rawType;
-    if (type === 'person') {
-      jumpToPerson(index);
-    } else if (VIEW_NAMES.has(type)) {
-      switchView(type, { scroll });
-      openReader(type, index);
+
+  // 新版卡片/故事/人物直达路由
+  const direct = hash.match(/^#(card|story|person)-([A-Za-z0-9_-]+)$/);
+  if (direct) {
+    const kind = direct[1];
+    const id = direct[2];
+    const fullId = entityById.has(id) ? id : `${kind}-${id}`;
+    if (entityById.has(fullId)) {
+      const target = entityById.get(fullId);
+      if (target.kind === 'person') {
+        jumpToPerson(target.index);
+      } else {
+        const view = target.kind === 'story' ? 'stories' : target.item.type === 'event' ? 'timeline' : 'me';
+        switchView(view, { scroll });
+        openReaderById(fullId);
+      }
+      return;
     }
-    return;
   }
 
-  const target = hash.slice(1).toLowerCase();
+  const raw = hash.slice(1).toLowerCase();
+  const aliasRoute = {
+    overview: 'me',
+    wiki: 'me',
+    chronicle: 'timeline',
+    topics: 'stories',
+  };
+  const target = aliasRoute[raw] || raw;
+
   if (VIEW_NAMES.has(target)) {
     closeReader();
-    if (searchInput && target !== 'overview') searchInput.value = '';
+    if (searchInput && target !== 'me') searchInput.value = '';
     switchView(target, { scroll });
   } else {
     closeReader();
-    switchView('overview', { scroll });
+    switchView('me', { scroll });
   }
 }
 
@@ -883,11 +1316,12 @@ function mountArchive(archiveData) {
   lockBtn.classList.remove('hidden');
 
   initMeta();
-  renderWikiFilters();
-  renderWiki();
-  renderChronicle();
-  renderTopics();
+  renderMeFacetFilters();
+  syncMeFilterButtons();
+  renderMeCards();
+  renderTimeline();
   renderPeople();
+  renderStories();
 
   if (!appInitialized) {
     bindAppEvents();
@@ -897,13 +1331,31 @@ function mountArchive(archiveData) {
   applyRouteFromHash({ scroll: false });
 }
 
-// ---------- 绑定交互事件 ----------
+// ---------- 交互事件绑定 ----------
 function bindAppEvents() {
   searchInput?.addEventListener('input', (e) => runSearch(e.target.value));
   clearSearchBtn?.addEventListener('click', () => {
     searchInput.value = '';
-    switchView('overview');
+    switchView('me');
     searchInput.focus();
+  });
+
+  document.getElementById('meTypeFilters')?.querySelectorAll('.pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeMeType = btn.dataset.type;
+      syncMeFilterButtons();
+      renderMeCards();
+    });
+  });
+
+  document.getElementById('timelineTypeFilters')?.querySelectorAll('.pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTimelineFilter = btn.dataset.tfilter;
+      document
+        .querySelectorAll('#timelineTypeFilters .pill')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderTimeline();
+    });
   });
 
   document.getElementById('peopleFilters')?.querySelectorAll('.pill').forEach((btn) => {
@@ -921,15 +1373,23 @@ function bindAppEvents() {
     if (e.target === readerModal) closeReader();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && readerModal && !readerModal.classList.contains('hidden')) closeReader();
+    if (e.key === 'Escape' && readerModal && !readerModal.classList.contains('hidden')) {
+      closeReader();
+    } else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+      if (readerModal?.classList.contains('hidden')) {
+        e.preventDefault();
+        switchView('me', { scroll: false });
+        searchInput?.focus();
+      }
+    }
   });
 
   prevArticleBtn?.addEventListener('click', () => {
-    if (currentReaderIndex > 0) openReader(currentReaderType, currentReaderIndex - 1);
+    if (currentReaderIndex > 0) openReaderById(currentReaderList[currentReaderIndex - 1], currentReaderList);
   });
   nextArticleBtn?.addEventListener('click', () => {
-    if (currentReaderIndex < currentReaderList.length - 1) {
-      openReader(currentReaderType, currentReaderIndex + 1);
+    if (currentReaderIndex >= 0 && currentReaderIndex < currentReaderList.length - 1) {
+      openReaderById(currentReaderList[currentReaderIndex + 1], currentReaderList);
     }
   });
 
@@ -967,10 +1427,13 @@ async function startStandalone() {
     authGate.classList.remove('hidden');
     loading.classList.remove('hidden');
     errorPanel.classList.add('hidden');
-    wikiAliasMap.clear();
+    entityById.clear();
+    exactTargetMap.clear();
+    cardAliasMap.clear();
+    storyAliasMap.clear();
     personAliasMap.clear();
-    articleTitleMap.clear();
     projectAliasMap.clear();
+    eraById.clear();
     currentReaderList = [];
     linkRegex = null;
   };
@@ -990,7 +1453,7 @@ async function startStandalone() {
 
     standaloneLock = () => {
       clearSession();
-      if (location.hash && location.hash !== '#overview') {
+      if (location.hash && location.hash !== '#me') {
         safeSet(sessionStorage, returnKey, location.hash);
       }
       conceal();
@@ -1007,7 +1470,7 @@ async function startStandalone() {
 
     const pending = safeGet(sessionStorage, returnKey);
     safeRemove(sessionStorage, returnKey);
-    if (!location.hash && pending && /^#(?:overview|wiki|chronicle|topics|people|record-(?:wiki|chronicle|topics|books|person)-\d+)$/.test(pending)) {
+    if (!location.hash && pending && /^#(?:me|overview|wiki|timeline|chronicle|people|stories|topics|(?:card|story|person)-[A-Za-z0-9_-]+)$/.test(pending)) {
       history.replaceState(history.state, '', pending);
     }
 

@@ -1186,6 +1186,248 @@ mark {
 
 #searchSummary { margin-bottom: 1.25rem; }
 
+/* ---------------- LifeWiki 「关于我」切面工具条与分组 ---------------- */
+.me-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  margin-bottom: 26px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.me-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.me-filter-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  min-width: 56px;
+}
+
+.pill-count {
+  display: inline-block;
+  margin-left: 3px;
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.facet-group {
+  margin-bottom: 34px;
+}
+
+.facet-group:last-child {
+  margin-bottom: 0;
+}
+
+.facet-group-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.facet-group-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--heading);
+}
+
+.facet-group-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------- 卡片类型语义徽章（克制低饱和 Slate/Teal 体系） ---------------- */
+.card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-year-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--card-hi);
+  border: 1px solid var(--border);
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.card-tag.badge-thought {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.card-tag.badge-interest {
+  color: #047857;
+  background: #ecfdf5;
+}
+
+.card-tag.badge-event {
+  color: #334155;
+  background: #f1f5f9;
+}
+
+.card-tag.badge-story {
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+/* ---------------- 时间轴右侧多卡堆叠 ---------------- */
+.timeline-era-title {
+  margin-top: 6px;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--heading);
+}
+
+.timeline-era-loc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.timeline-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.timeline-mini-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
+}
+
+.timeline-mini-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-hover);
+}
+
+.timeline-mini-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.timeline-mini-badges .card-tag {
+  margin-bottom: 0;
+}
+
+.mini-loc {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.timeline-mini-card h3 {
+  margin: 6px 0 6px;
+  font-family: var(--font-display);
+  font-size: 1.04rem;
+  font-weight: 600;
+  color: var(--heading);
+  transition: color 0.18s;
+}
+
+.timeline-mini-card:hover h3 {
+  color: var(--accent);
+}
+
+.timeline-mini-card p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--body);
+  line-height: 1.65;
+}
+
+.timeline-empty-note {
+  padding: 14px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------- 阅读器切面标签与引文/分割线 ---------------- */
+.reader-facets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.reader-facet-chip {
+  border: 1px solid var(--border);
+  background: var(--card-hi);
+  color: var(--body);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.reader-facet-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.reader-quote {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 0 10px 10px 0;
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--heading);
+}
+
+.reader-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 22px 0;
+}
+
+.unresolved-link {
+  color: var(--muted);
+  border-bottom: 1px dashed var(--border-strong);
+}
+
+.timeline-mini-card:focus-visible,
+.reader-facet-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 @media (max-width: 820px) {
   .wiki-subnav {
     position: sticky;
@@ -1229,6 +1471,9 @@ mark {
     grid-template-columns: 1fr;
     gap: 14px;
   }
+  .timeline-row {
+    scroll-margin-top: 136px;
+  }
 }
 
 @media (max-width: 620px) {
@@ -1236,13 +1481,15 @@ mark {
   .archive-hero { padding: 24px 20px; border-radius: 15px; }
   .archive-quote { padding: 14px 16px; }
   .archive-search-box { height: 46px; padding: 0 14px; }
+  .me-toolbar { padding: 14px 16px; }
   .pill,
   .ruler-chip,
   .icon-close,
   .nav-article-btn,
   .ghost-btn,
   .ref-btn,
-  .toc-chip {
+  .toc-chip,
+  .reader-facet-chip {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

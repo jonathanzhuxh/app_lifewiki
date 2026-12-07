@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
 """
-个人维基归档构建脚本 (零第三方依赖)
+LifeWiki 个人维基归档构建脚本 (零第三方依赖 · Schema v2)
 
-本脚本只负责把 Markdown 文稿整理成明文 JSON（--out），**不做加密、不接触任何密码**。
+本脚本只负责把五目录结构（events / thoughts / interests / people / stories）与
+archive_meta.json 整理成明文 JSON（--out），**不做加密、不接触任何密码**。
 加密由 meta_obsidian 的 `.github/scripts/encrypt-envelope.mjs` 使用公钥信封加密完成：
   CI/本机只持有公钥；私钥由 Vault 派生密钥保护，登录私人领域后在浏览器自动解开。
 
 用法：
   python3 build.py --source-dir "<app/personal_wiki 目录>" --out /tmp/archive.json
+  python3 build.py --source-dir "<app/personal_wiki 目录>" --strict
   node encrypt-envelope.mjs personal-wiki personal-wiki-key.json /tmp/archive.json personal-wiki-data.enc.json
 """
 
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 CONTENT_DIR = Path(__file__).parent / "content"
+WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
 
 
-# ---------------- Markdown 解析 ----------------
+# ---------------- Frontmatter & Markdown 解析 ----------------
 def parse_frontmatter(text: str):
     """Zero-dependency lightweight YAML frontmatter parser."""
     if not text.startswith("---"):
@@ -66,56 +70,42 @@ def parse_frontmatter(text: str):
     return fm, body
 
 
-def strip_frontmatter(text: str) -> str:
-    _, body = parse_frontmatter(text)
-    return body
+def normalize_list(val):
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str) and val.strip():
+        return [x.strip() for x in val.split(",") if x.strip()]
+    return []
 
 
-def parse_markdown_sections(md_path: Path):
-    raw = md_path.read_text(encoding="utf-8")
-    body = strip_frontmatter(raw)
+def parse_order(val, default=9999):
+    try:
+        return int(val) if val is not None and str(val).strip() != "" else default
+    except (ValueError, TypeError):
+        return default
 
+
+def extract_wikilinks(text: str):
+    links = []
+    seen = set()
+    for m in WIKILINK_RE.finditer(text or ""):
+        target = m.group(1).strip()
+        label = (m.group(2) or target).strip()
+        if target and (target, label) not in seen:
+            seen.add((target, label))
+            links.append({"target": target, "label": label})
+    return links
+
+
+def strip_wikilink_markup(text: str) -> str:
+    """Convert [[Target|Label]] -> Label and [[Target]] -> Target for plain-text char counting."""
+    return WIKILINK_RE.sub(lambda m: (m.group(2) or m.group(1)).strip(), text or "")
+
+
+def parse_body_blocks(body: str):
+    """Parse markdown body into structured blocks, paragraphs, and TOC."""
     title_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    doc_title = title_match.group(1).strip() if title_match else md_path.stem
-
-    pattern = re.compile(r"^##\s+(.+)$", re.MULTILINE)
-    matches = list(pattern.finditer(body))
-
-    sections = []
-    related_links = []
-
-    for idx, m in enumerate(matches):
-        heading = m.group(1).strip()
-        start = m.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
-        content = body[start:end].strip()
-
-        if heading == "同系列文章":
-            for link in re.findall(r"\[\[([^\]]+)\]\]", content):
-                related_links.append(link.strip())
-            continue
-
-        paragraphs = [p.strip() for p in re.split(r"\n+", content) if p.strip()]
-        char_count = sum(len(p) for p in paragraphs)
-        sections.append(
-            {
-                "id": f"sec-{idx}",
-                "title": heading,
-                "paragraphs": paragraphs,
-                "charCount": char_count,
-            }
-        )
-
-    return doc_title, sections, related_links
-
-
-def parse_wiki_file(md_path: Path, idx: int):
-    """Parse an independent wiki entry markdown file from wiki/."""
-    raw = md_path.read_text(encoding="utf-8")
-    fm, body = parse_frontmatter(raw)
-
-    title_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    doc_title = fm.get("title") or (title_match.group(1).strip() if title_match else md_path.stem)
+    heading_title = title_match.group(1).strip() if title_match else ""
     if title_match:
         body = body[title_match.end() :].strip()
 
@@ -131,13 +121,20 @@ def parse_wiki_file(md_path: Path, idx: int):
         s = line.strip()
         if not s:
             continue
-        if s.startswith("## "):
+        if s == "---":
+            blocks.append({"type": "hr"})
+        elif s.startswith("## "):
             heading = s[3:].strip()
             sec_id = f"sub-{len(toc)}"
             toc.append({"id": sec_id, "title": heading})
             blocks.append({"type": "h2", "id": sec_id, "text": heading})
         elif s.startswith("### "):
             blocks.append({"type": "h3", "text": s[4:].strip()})
+        elif s.startswith("> "):
+            q = s[2:].strip()
+            if q:
+                blocks.append({"type": "quote", "text": q})
+                paragraphs.append(q)
         elif s.startswith("- ") or s.startswith("* "):
             item_text = s[2:].strip()
             if item_text:
@@ -147,102 +144,64 @@ def parse_wiki_file(md_path: Path, idx: int):
             blocks.append({"type": "p", "text": s})
             paragraphs.append(s)
 
-    char_count = sum(len(p) for p in paragraphs)
-    aliases = fm.get("aliases", [])
-    if isinstance(aliases, str):
-        aliases = [a.strip() for a in aliases.split(",") if a.strip()]
+    char_count = sum(len(strip_wikilink_markup(p)) for p in paragraphs)
+    wiki_links = extract_wikilinks("\n".join(paragraphs))
+    return heading_title, blocks, paragraphs, toc, char_count, wiki_links
 
-    default_summary = paragraphs[0][:90] + "…" if paragraphs else ""
-    summary = fm.get("summary") or default_summary
 
-    order_val = fm.get("order")
-    try:
-        order_num = int(order_val) if order_val is not None else 9999
-    except (ValueError, TypeError):
-        order_num = 9999
+def make_stable_id(prefix: str, idx: int, explicit_id: str = "") -> str:
+    if explicit_id:
+        clean = re.sub(r"[^A-Za-z0-9_-]+", "-", explicit_id.strip()).strip("-")
+        if clean:
+            return clean
+    return f"{prefix}-{idx:03d}"
 
-    entry = {
-        "id": f"wiki-{idx}",
-        "title": doc_title,
-        "category": fm.get("category") or "自我",
+
+def parse_card_file(md_path: Path, card_type: str, idx: int):
+    """Parse an atomic LifeWiki card from events/, thoughts/, or interests/."""
+    raw = md_path.read_text(encoding="utf-8")
+    fm, body = parse_frontmatter(raw)
+    heading_title, blocks, paragraphs, toc, char_count, wiki_links = parse_body_blocks(body)
+
+    title = fm.get("title") or heading_title or md_path.stem
+    plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
+    default_summary = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
+
+    year_val = str(fm.get("year", "") or "").strip()
+    era_val = str(fm.get("era", "") or "").strip()
+    facets = normalize_list(fm.get("facets"))
+    aliases = normalize_list(fm.get("aliases"))
+    related = normalize_list(fm.get("related"))
+
+    card = {
+        "id": make_stable_id(card_type, idx, fm.get("id", "")),
+        "type": card_type,
+        "title": title,
+        "year": year_val,
+        "era": era_val,
+        "location": str(fm.get("location", "") or "").strip(),
+        "facets": facets,
         "aliases": aliases,
-        "summary": summary,
-        "updated": fm.get("updated", ""),
+        "related": related,
+        "summary": str(fm.get("summary", "") or "").strip() or default_summary,
+        "updated": str(fm.get("updated", "") or "").strip(),
         "isDraft": char_count == 0,
         "paragraphs": paragraphs,
         "charCount": char_count,
-        "_order": order_num,
+        "wikiLinks": wiki_links,
+        "_order": parse_order(fm.get("order")),
         "_filename": md_path.name,
+        "_stem": md_path.stem,
     }
     if toc:
-        entry["toc"] = toc
+        card["toc"] = toc
     if blocks:
-        entry["blocks"] = blocks
-    return entry
+        card["blocks"] = blocks
+    return card
 
 
-def parse_topic_file(md_path: Path, idx: int, topic_meta: dict = None):
-    """Parse an independent topic markdown file (supports optional YAML frontmatter & ##/### subheadings)."""
-    raw = md_path.read_text(encoding="utf-8")
-    fm, body = parse_frontmatter(raw)
-
-    title_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    doc_title = fm.get("title") or (title_match.group(1).strip() if title_match else md_path.stem)
-    if title_match:
-        body = body[title_match.end() :].strip()
-
-    related_match = re.search(r"^##\s+同系列文章\b.*$", body, re.MULTILINE | re.DOTALL)
-    if related_match:
-        body = body[: related_match.start()].strip()
-
-    blocks = []
-    paragraphs = []
-    toc = []
-
-    for line in body.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        if s.startswith("## "):
-            heading = s[3:].strip()
-            sec_id = f"sub-{len(toc)}"
-            toc.append({"id": sec_id, "title": heading})
-            blocks.append({"type": "h2", "id": sec_id, "text": heading})
-        elif s.startswith("### "):
-            blocks.append({"type": "h3", "text": s[4:].strip()})
-        else:
-            blocks.append({"type": "p", "text": s})
-            paragraphs.append(s)
-
-    char_count = sum(len(p) for p in paragraphs)
-    extra = (topic_meta or {}).get(doc_title, {})
-
-    default_tagline = paragraphs[0][:90] + "…" if paragraphs else ""
-    order_val = fm.get("order")
-    try:
-        order_num = int(order_val) if order_val is not None else 9999
-    except (ValueError, TypeError):
-        order_num = 9999
-
-    item = {
-        "id": f"topic-{idx}",
-        "title": doc_title,
-        "icon": fm.get("icon") or extra.get("icon") or "篇",
-        "category": fm.get("category") or extra.get("category") or "专题",
-        "tagline": fm.get("tagline") or extra.get("tagline") or default_tagline,
-        "paragraphs": paragraphs,
-        "charCount": char_count,
-        "_order": order_num,
-        "_filename": md_path.name,
-    }
-    if toc:
-        item["toc"] = toc
-        item["blocks"] = blocks
-    return item
-
-
-def parse_person_file(md_path: Path):
-    """Parse an independent person markdown file from people/."""
+def parse_person_file(md_path: Path, idx: int):
+    """Parse a person card from people/."""
     raw = md_path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(raw)
 
@@ -251,173 +210,252 @@ def parse_person_file(md_path: Path):
     if title_match:
         body = body[title_match.end() :].strip()
 
-    note = " ".join(p.strip() for p in body.splitlines() if p.strip())
-    aliases = fm.get("aliases", [])
-    if isinstance(aliases, str):
-        aliases = [a.strip() for a in aliases.split(",") if a.strip()]
-    order_val = fm.get("order")
-    try:
-        order_num = int(order_val) if order_val is not None else 9999
-    except (ValueError, TypeError):
-        order_num = 9999
+    paragraphs = [p.strip() for p in body.splitlines() if p.strip()]
+    note = " ".join(paragraphs)
+    aliases = normalize_list(fm.get("aliases"))
+    facets = normalize_list(fm.get("facets"))
+    related = normalize_list(fm.get("related"))
+    wiki_links = extract_wikilinks(note)
 
     person = {
+        "id": make_stable_id("person", idx, fm.get("id", "")),
         "name": name,
-        "relation": fm.get("relation", "故人"),
-        "role": fm.get("role", ""),
+        "relation": str(fm.get("relation", "故人") or "故人").strip(),
+        "role": str(fm.get("role", "") or "").strip(),
         "note": note,
-        "_order": order_num,
+        "charCount": len(strip_wikilink_markup(note)),
+        "_order": parse_order(fm.get("order")),
         "_filename": md_path.name,
+        "_stem": md_path.stem,
     }
     if aliases:
         person["aliases"] = aliases
+    if facets:
+        person["facets"] = facets
+    if related:
+        person["related"] = related
+    if wiki_links:
+        person["wikiLinks"] = wiki_links
     return person
+
+
+def parse_story_file(md_path: Path, idx: int):
+    """Parse a preserved long-form story from stories/."""
+    raw = md_path.read_text(encoding="utf-8")
+    fm, body = parse_frontmatter(raw)
+    heading_title, blocks, paragraphs, toc, char_count, wiki_links = parse_body_blocks(body)
+
+    title = fm.get("title") or heading_title or md_path.stem
+    plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
+    default_tagline = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
+
+    story = {
+        "id": make_stable_id("story", idx, fm.get("id", "")),
+        "type": "story",
+        "title": title,
+        "category": str(fm.get("category", "专题故事") or "专题故事").strip(),
+        "tagline": str(fm.get("tagline", "") or "").strip() or default_tagline,
+        "year": str(fm.get("year", "") or "").strip(),
+        "era": str(fm.get("era", "") or "").strip(),
+        "location": str(fm.get("location", "") or "").strip(),
+        "facets": normalize_list(fm.get("facets")),
+        "aliases": normalize_list(fm.get("aliases")),
+        "related": normalize_list(fm.get("related")),
+        "paragraphs": paragraphs,
+        "charCount": char_count,
+        "wikiLinks": wiki_links,
+        "_order": parse_order(fm.get("order")),
+        "_filename": md_path.name,
+        "_stem": md_path.stem,
+    }
+    if toc:
+        story["toc"] = toc
+    if blocks:
+        story["blocks"] = blocks
+    return story
+
+
+def sort_key_year_order(item):
+    year_match = re.search(r"\d{4}", item.get("year") or "")
+    year_num = int(year_match.group(0)) if year_match else 9999
+    return (item["_order"], year_num, item["_filename"])
+
+
+# ---------------- 校验与归档构建 ----------------
+def validate_archive(archive_data: dict, stems_map: dict):
+    warnings = []
+    valid_eras = {e["id"] for e in archive_data["meta"].get("eras", []) if e.get("id")}
+    valid_facets = {f["name"] for f in archive_data["meta"].get("facets", []) if f.get("name")}
+
+    known_targets = set(stems_map.keys())
+    for c in archive_data["cards"]:
+        known_targets.add(c["title"])
+        known_targets.add(c["id"])
+        for a in c.get("aliases", []):
+            known_targets.add(a)
+    for s in archive_data["stories"]:
+        known_targets.add(s["title"])
+        known_targets.add(s["id"])
+        for a in s.get("aliases", []):
+            known_targets.add(a)
+    for p in archive_data["people"]:
+        known_targets.add(p["name"])
+        known_targets.add(p["id"])
+        m = re.match(r"^(.+?)[（(](.+?)[）)]$", p["name"])
+        if m:
+            known_targets.add(m.group(1).strip())
+            known_targets.add(m.group(2).strip())
+        for a in p.get("aliases", []):
+            known_targets.add(a)
+    for proj in archive_data["meta"].get("projectLinks", []):
+        known_targets.add(proj["name"])
+        for a in proj.get("aliases", []):
+            known_targets.add(a)
+
+    def check_item(kind, label, item):
+        era = item.get("era", "")
+        if era and valid_eras and era not in valid_eras:
+            warnings.append(f"[{kind}] 「{label}」引用了不存在的 era: {era}")
+        for fac in item.get("facets", []):
+            if valid_facets and fac not in valid_facets:
+                warnings.append(f"[{kind}] 「{label}」使用了未定义的 facet: {fac}")
+        for wl in item.get("wikiLinks", []):
+            tgt = wl["target"]
+            if tgt not in known_targets:
+                warnings.append(f"[{kind}] 「{label}」存在悬空双链: [[{tgt}]]")
+        for rel in item.get("related", []):
+            if rel not in known_targets:
+                warnings.append(f"[{kind}] 「{label}」存在悬空 related 引用: {rel}")
+
+    for c in archive_data["cards"]:
+        check_item(c["type"], c["title"], c)
+    for s in archive_data["stories"]:
+        check_item("story", s["title"], s)
+    for p in archive_data["people"]:
+        check_item("person", p["name"], p)
+
+    return warnings
 
 
 def build_archive_dict():
     meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
-    wiki_dir = CONTENT_DIR / "wiki"
-    chronicle_dir = CONTENT_DIR / "chronicle"
-    topics_dir = CONTENT_DIR / "topics"
+
+    events_dir = CONTENT_DIR / "events"
+    thoughts_dir = CONTENT_DIR / "thoughts"
+    interests_dir = CONTENT_DIR / "interests"
     people_dir = CONTENT_DIR / "people"
+    stories_dir = CONTENT_DIR / "stories"
 
-    # 1. 自我词条 (可选目录)
-    wiki_files = sorted(fp for fp in wiki_dir.glob("*.md") if not fp.name.startswith("_")) if wiki_dir.is_dir() else []
-    parsed_wiki = [parse_wiki_file(fp, i) for i, fp in enumerate(wiki_files)]
-    parsed_wiki.sort(key=lambda x: (x["_order"], x["_filename"]))
-    unified_wiki = []
-    for i, item in enumerate(parsed_wiki):
-        item["id"] = f"wiki-{i}"
+    def load_cards(directory: Path, card_type: str):
+        if not directory.is_dir():
+            return []
+        files = sorted(fp for fp in directory.glob("*.md") if not fp.name.startswith("_"))
+        parsed = [parse_card_file(fp, card_type, i) for i, fp in enumerate(files)]
+        parsed.sort(key=sort_key_year_order)
+        for i, item in enumerate(parsed):
+            if re.match(rf"^{re.escape(card_type)}-\d+$", item["id"]):
+                item["id"] = f"{card_type}-{i:03d}"
+        return parsed
+
+    events = load_cards(events_dir, "event")
+    thoughts = load_cards(thoughts_dir, "thought")
+    interests = load_cards(interests_dir, "interest")
+
+    all_cards = events + thoughts + interests
+
+    # 人物传
+    people_files = sorted(fp for fp in people_dir.glob("*.md") if not fp.name.startswith("_")) if people_dir.is_dir() else []
+    parsed_people = [parse_person_file(fp, i) for i, fp in enumerate(people_files)]
+    parsed_people.sort(key=lambda x: (x["_order"], x["_filename"]))
+    for i, p in enumerate(parsed_people):
+        if re.match(r"^person-\d+$", p["id"]):
+            p["id"] = f"person-{i:03d}"
+
+    # 专题故事
+    story_files = sorted(fp for fp in stories_dir.glob("*.md") if not fp.name.startswith("_")) if stories_dir.is_dir() else []
+    parsed_stories = [parse_story_file(fp, i) for i, fp in enumerate(story_files)]
+    parsed_stories.sort(key=lambda x: (x["_order"], x["_filename"]))
+    for i, s in enumerate(parsed_stories):
+        if re.match(r"^story-\d+$", s["id"]):
+            s["id"] = f"story-{i:03d}"
+
+    stems_map = {}
+    for item in all_cards + parsed_stories:
+        stems_map[item["_stem"]] = item["id"]
+    for p in parsed_people:
+        stems_map[p["_stem"]] = p["id"]
+
+    # 清理内部排序键
+    for item in all_cards + parsed_stories + parsed_people:
         item.pop("_order", None)
         item.pop("_filename", None)
-        unified_wiki.append(item)
+        item.pop("_stem", None)
 
-    # 2. 编年史
-    chronicle_files = sorted(chronicle_dir.glob("*.md")) if chronicle_dir.is_dir() else []
-    if not chronicle_files:
-        raise FileNotFoundError(f"未在 {chronicle_dir} 找到编年史 Markdown 文稿")
-
-    chronicle_title = "编年史"
-    chronicle_sections = []
-    related_1 = []
-    for md_file in chronicle_files:
-        t, secs, rel = parse_markdown_sections(md_file)
-        chronicle_title = t
-        chronicle_sections.extend(secs)
-        related_1.extend(rel)
-
-    chronicle_meta = meta.get("chronicleMeta", {})
-    for i, sec in enumerate(chronicle_sections):
-        sec["id"] = f"chronicle-{i}"
-        extra = chronicle_meta.get(sec["title"], {})
-        sec.update(
-            {
-                "years": extra.get("years", ""),
-                "eraTag": extra.get("eraTag", ""),
-                "location": extra.get("location", ""),
-                "historyEvents": extra.get("historyEvents", []),
-                "personalSummary": extra.get(
-                    "personalSummary",
-                    sec["paragraphs"][0][:90] + "…" if sec["paragraphs"] else "",
-                ),
-                "relatedProjects": extra.get("relatedProjects", []),
-            }
-        )
-
-    # 3. 专题志
-    topic_files = sorted(topics_dir.glob("*.md")) if topics_dir.is_dir() else []
-    if not topic_files:
-        raise FileNotFoundError(f"未在 {topics_dir} 找到专题志 Markdown 文稿")
-
-    topic_meta = meta.get("topicMeta", {})
-    topics_title = "专题志"
-    parsed_topics = [
-        parse_topic_file(fp, i, topic_meta)
-        for i, fp in enumerate(topic_files)
-    ]
-    parsed_topics.sort(key=lambda x: (x["_order"], x["_filename"]))
-    unified_topics = []
-    for i, item in enumerate(parsed_topics):
-        item["id"] = f"topic-{i}"
-        item.pop("_order", None)
-        item.pop("_filename", None)
-        unified_topics.append(item)
-
-    # 4. 人物传
-    if people_dir.is_dir() and list(people_dir.glob("*.md")):
-        parsed_people = [parse_person_file(fp) for fp in sorted(people_dir.glob("*.md"))]
-        parsed_people.sort(key=lambda x: (x["_order"], x["_filename"]))
-        people_list = []
-        for p in parsed_people:
-            p.pop("_order", None)
-            p.pop("_filename", None)
-            people_list.append(p)
-    else:
-        people_list = meta.get("people", [])
-
-    all_related = sorted(set(related_1))
     total_chars = (
-        sum(w["charCount"] for w in unified_wiki)
-        + sum(s["charCount"] for s in chronicle_sections)
-        + sum(t["charCount"] for t in unified_topics)
+        sum(c["charCount"] for c in all_cards)
+        + sum(s["charCount"] for s in parsed_stories)
+        + sum(p["charCount"] for p in parsed_people)
     )
 
-    return {
+    archive = {
+        "schemaVersion": 2,
         "meta": {
-            "title": meta["title"],
-            "subtitle": meta["subtitle"],
-            "owner": meta["owner"],
-            "recipient": meta["recipient"],
-            "epigraph": meta["epigraph"],
-            "epigraphSource": meta["epigraphSource"],
+            "title": meta.get("title", "个人维基"),
+            "subtitle": meta.get("subtitle", ""),
+            "owner": meta.get("owner", ""),
+            "recipient": meta.get("recipient", ""),
+            "epigraph": meta.get("epigraph", ""),
+            "epigraphSource": meta.get("epigraphSource", ""),
             "totalChars": total_chars,
-            "wikiCount": len(unified_wiki),
-            "chronicleCount": len(chronicle_sections),
-            "topicCount": len(unified_topics),
-            "peopleCount": len(people_list),
-            "bookCount": 0,
-            "relatedSeries": all_related,
+            "eventCount": len(events),
+            "thoughtCount": len(thoughts),
+            "interestCount": len(interests),
+            "cardCount": len(all_cards),
+            "peopleCount": len(parsed_people),
+            "storyCount": len(parsed_stories),
+            "facets": meta.get("facets", []),
+            "eras": meta.get("eras", []),
             "projectLinks": meta.get("projectLinks", []),
         },
-        "wiki": {
-            "title": "自我词条",
-            "entries": unified_wiki,
-        },
-        "chronicle": {
-            "title": chronicle_title,
-            "chapters": chronicle_sections,
-        },
-        "topics": {
-            "title": topics_title,
-            "essays": unified_topics,
-        },
-        "books": [],
-        "people": people_list,
+        "cards": all_cards,
+        "people": parsed_people,
+        "stories": parsed_stories,
     }
+
+    warnings = validate_archive(archive, stems_map)
+    return archive, warnings
 
 
 def main():
-    parser = argparse.ArgumentParser(description="整理个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
+    parser = argparse.ArgumentParser(description="整理 LifeWiki 个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
     parser.add_argument("--source-dir", type=Path, help="直接指定本地 app/personal_wiki 目录（CI/Actions 用）")
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
+    parser.add_argument("--strict", action="store_true", help="存在悬空双链或无效 era/facet 时返回非零退出码")
     args = parser.parse_args()
 
     global CONTENT_DIR
     if args.source_dir:
         CONTENT_DIR = args.source_dir
 
-    archive_data = build_archive_dict()
+    archive_data, warnings = build_archive_dict()
+    m = archive_data["meta"]
     stats = (
-        f"{archive_data['meta']['wikiCount']} wiki entries, "
-        f"{archive_data['meta']['chronicleCount']} chronicle chapters, "
-        f"{archive_data['meta']['topicCount']} topic essays, "
-        f"{len(archive_data['people'])} people, "
-        f"{archive_data['meta']['totalChars']:,} total characters."
+        f"{m['eventCount']} events, {m['thoughtCount']} thoughts, {m['interestCount']} interests, "
+        f"{m['peopleCount']} people, {m['storyCount']} stories, "
+        f"{m['totalChars']:,} total characters."
     )
+
+    if warnings:
+        print(f"[WARN] 检测到 {len(warnings)} 条引用告警：", file=sys.stderr)
+        for w in warnings:
+            print(f"  - {w}", file=sys.stderr)
+        if args.strict:
+            sys.exit(1)
 
     if not args.out:
         print(f"[DRY RUN] {stats}\n未指定 --out，未写出文件。")
         return
+
     args.out.write_text(json.dumps(archive_data, ensure_ascii=False), encoding="utf-8")
     print(f"[OK] Wrote plaintext JSON to {args.out} (do not commit): {stats}")
 
