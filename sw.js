@@ -1,11 +1,12 @@
 'use strict';
 
-const CACHE_NAME = 'personal-wiki-shell-v2';
+const CACHE_NAME = 'personal-wiki-shell-v3';
 const SHELL_URLS = [
   './',
-  './manifest.webmanifest',
-  './assets/icon-192.png',
-  './assets/icon-512.png',
+  './manifest.webmanifest?v=2',
+  './assets/icon-180.png?v=2',
+  './assets/icon-192.png?v=2',
+  './assets/icon-512.png?v=2',
   './site/app.css?v=2',
   './site/app.js?v=2',
 ];
