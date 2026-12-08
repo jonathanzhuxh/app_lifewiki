@@ -8,9 +8,9 @@ people/ 人物目录与 archive_meta.json 整理成明文 JSON（--out），**�
   CI/本机只持有公钥；私钥由 Vault 派生密钥保护，登录私人领域后在浏览器自动解开。
 
 用法：
-  python3 build.py --source-dir "<app/personal_wiki 目录>" --out /tmp/archive.json
-  python3 build.py --source-dir "<app/personal_wiki 目录>" --strict
-  node encrypt-envelope.mjs personal-wiki personal-wiki-key.json /tmp/archive.json personal-wiki-data.enc.json
+  python3 build.py --source-dir "<app/lifewiki 目录>" --out /tmp/archive.json
+  python3 build.py --source-dir "<app/lifewiki 目录>" --strict
+  node encrypt-envelope.mjs lifewiki lifewiki-key.json /tmp/archive.json lifewiki-data.enc.json
 """
 
 import argparse
@@ -438,7 +438,7 @@ def build_archive_dict():
 
 def main():
     parser = argparse.ArgumentParser(description="整理 LifeWiki v3 个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
-    parser.add_argument("--source-dir", type=Path, help="直接指定本地 app/personal_wiki 目录（CI/Actions 用）")
+    parser.add_argument("--source-dir", type=Path, help="直接指定本地 app/lifewiki 目录（CI/Actions 用）")
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
     parser.add_argument("--strict", action="store_true", help="存在告警时返回非零退出码")
     args = parser.parse_args()

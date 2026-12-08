@@ -1,11 +1,11 @@
-import { loadArchive } from '/private/envelope.js?v=3';
+import { loadArchive } from '/private/envelope.js?v=4';
 import { clearSession, readSession } from '/private/session.js?v=1';
-import { accessPath } from '/private/routes.js?v=11';
+import { accessPath } from '/private/routes.js?v=12';
 import { verifyContentKey } from '/private/vault.js?v=4';
 import { readLocalVault, readPublishedVault } from '/private/vault-store.js?v=1';
 
 const archiveBase = new URL('../', import.meta.url);
-const returnKey = 'personal-wiki:return';
+const returnKey = 'lifewiki:return';
 const LIST_VIEWS = new Set(['me', 'timeline', 'people']);
 
 const DEFAULT_CATEGORIES = [
@@ -1443,7 +1443,7 @@ async function startStandalone() {
         safeSet(sessionStorage, returnKey, location.hash);
       }
       conceal();
-      location.replace(accessPath('wiki'));
+      location.replace(accessPath('lifewiki'));
     };
 
     session = await readSession();
@@ -1464,13 +1464,13 @@ async function startStandalone() {
       history.replaceState(history.state, '', pending);
     }
 
-    const opened = await loadArchive(session.rawKey, 'personal-wiki', archiveBase);
+    const opened = await loadArchive(session.rawKey, 'lifewiki', archiveBase);
     if (concealed) return;
     if (opened.status !== 'ready') {
       showError(
         opened.status === 'missing-key'
-          ? '尚未配置档案加密密钥。请在私人领域「Profile」中生成并上传 personal-wiki-key.json。'
-          : '加密档案尚未发布。请在 meta_obsidian 中运行 Sync Personal Wiki 工作流。'
+          ? '尚未配置档案加密密钥。请在私人领域「Profile」中生成并上传 lifewiki-key.json。'
+          : '加密档案尚未发布。请在 meta_obsidian 中运行 Sync LifeWiki 工作流。'
       );
       return;
     }

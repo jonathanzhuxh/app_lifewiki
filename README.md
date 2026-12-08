@@ -1,8 +1,6 @@
-# LifeWiki (`app_personal_wiki`)
+# LifeWiki (`app_lifewiki`)
 
 Jonathan Zhu 的**旗舰个人知识中枢**与第一人称多元个人维基 PWA 应用，挂载于 `/private/` 端到端加密体系，向下关联 [`app_career_studio`](https://github.com/jonathanzhuxh/app_career_studio)（职业档案与求职产出）、[`meta_ai_context`](https://github.com/jonathanzhuxh/meta_ai_context)（跨模型个人上下文）与 [`meta_obsidian`](https://github.com/jonathanzhuxh/meta_obsidian)（Github Vault 源文件库）。
-
-> 为保持线上密钥、密文与访问路由平滑兼容，仓库路径（`/app_personal_wiki/`）、`appId`（`personal-wiki`）及密钥/密文文件名（`personal-wiki-key.json` / `personal-wiki-data.enc.json`）沿用既定标识（参见 `meta_ai_context/state/decisions.md` `D-006`、`D-012`）。
 
 ## 三栏结构与词云架构
 
@@ -13,13 +11,13 @@ Jonathan Zhu 的**旗舰个人知识中枢**与第一人称多元个人维基 PW
 
 ## 数据源与 AI 执笔流
 
-- 源文件库位于私有仓库 `meta_obsidian/app/personal_wiki/`（六大词条目录 `traits/`、`philosophy/`、`interests/`、`relationships/`、`spaces/`、`events/` + 人物目录 `people/` + `archive_meta.json`）。
-- 协作规范见 `meta_obsidian/app/personal_wiki/AUTHORING_PROTOCOL.md`：用户输入故事/观点或同步职业事实 → AI 按第一人称去 AI 腔起草/修订词条 → 用户审核确认后由 GitHub Actions 公钥加密发布 `personal-wiki-data.enc.json`。支持后续按需渐进式拆分细化词条。
+- 源文件库位于私有仓库 `meta_obsidian/app/lifewiki/`（六大词条目录 `traits/`、`philosophy/`、`interests/`、`relationships/`、`spaces/`、`events/` + 人物目录 `people/` + `archive_meta.json`）。
+- 协作规范见 `meta_obsidian/app/lifewiki/AUTHORING_PROTOCOL.md`：用户输入故事/观点或同步职业事实 → AI 按第一人称去 AI 腔起草/修订词条 → 用户审核确认后由 GitHub Actions 公钥加密发布 `lifewiki-data.enc.json`（密钥配置 `lifewiki-key.json`）。支持后续按需渐进式拆分细化词条。
 
 ## 本地干跑与校验
 
 ```bash
-python3 build.py --source-dir ../meta_obsidian/app/personal_wiki --strict
+python3 build.py --source-dir ../meta_obsidian/app/lifewiki --strict
 node --check site/app.js
 node --check sw.js
 ```
