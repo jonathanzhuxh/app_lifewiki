@@ -9,24 +9,24 @@
   <meta name="theme-color" content="#0f766e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="个人维基">
-  <title>个人维基 · LifeWiki</title>
-  <link rel="manifest" href="manifest.webmanifest?v=4">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=4">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=4">
+  <meta name="apple-mobile-web-app-title" content="LifeWiki">
+  <title>LifeWiki · Jonathan ZHU</title>
+  <link rel="manifest" href="manifest.webmanifest?v=5">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=5">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=4">
+  <link rel="stylesheet" href="./site/app.css?v=5">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=4"></script>
+  <script type="module" src="./site/app.js?v=5"></script>
 </head>
 <body class="private-project">
-  <section id="authGate" aria-label="个人维基身份验证">
+  <section id="authGate" aria-label="LifeWiki 身份验证">
     <p id="wikiLoading" class="project-shell-loading" role="status">加载中</p>
     <div class="auth-gate hidden" id="wikiError">
       <div class="auth-card">
-        <h2 class="auth-title">个人维基</h2>
+        <h2 class="auth-title">LifeWiki</h2>
         <p class="auth-desc" role="alert"></p>
         <a href="/private/login/?next=wiki">前往私人登录</a>
       </div>
@@ -34,8 +34,8 @@
     <noscript>
       <div class="auth-gate">
         <div class="auth-card">
-          <h2 class="auth-title">个人维基</h2>
-          <p class="auth-desc">请启用 JavaScript 查看个人维基。</p>
+          <h2 class="auth-title">LifeWiki</h2>
+          <p class="auth-desc">请启用 JavaScript 查看 LifeWiki。</p>
           <a href="/private/login/?next=wiki">前往私人登录</a>
         </div>
       </div>
@@ -51,14 +51,14 @@
             <path d="M9 21v-7h6v7"/>
           </svg>
         </a>
-        <span class="project-shell-title">Personal <b>Wiki</b></span>
+        <span class="project-shell-title">Life<b>Wiki</b></span>
       </div>
-      <nav class="project-shell-tools" aria-label="个人维基工具">
+      <nav class="project-shell-tools" aria-label="LifeWiki 工具">
         <button type="button" id="lockBtn" class="project-shell-action hidden">锁定</button>
       </nav>
     </header>
 
-    <nav class="wiki-subnav" id="wikiSubnav" aria-label="个人维基栏目">
+    <nav class="wiki-subnav" id="wikiSubnav" aria-label="LifeWiki 栏目">
       <div class="wiki-subnav-inner">
         <a class="wiki-tab active" data-nav="me" href="#me">关于我</a>
         <a class="wiki-tab" data-nav="timeline" href="#timeline">时间轴</a>
@@ -71,7 +71,7 @@
         <header class="me-compact-header" aria-labelledby="overview-title">
           <div class="me-header-top">
             <div>
-              <h1 id="overview-title">个人维基 · 我</h1>
+              <h1 id="overview-title">LifeWiki · 我</h1>
               <p class="me-subtitle" id="heroSubtitle"></p>
             </div>
             <span class="me-stats-chip" id="heroStats"></span>
@@ -116,9 +116,27 @@
 
         <section class="life-catalog hidden" id="lifeCatalog" aria-label="按六大类别浏览词条"></section>
 
+        <section class="ecosystem-strip" aria-label="关联体系">
+          <div class="ecosystem-strip-label">关联体系</div>
+          <div class="ecosystem-links">
+            <a class="ecosystem-pill" href="/app_career_studio/">
+              <span class="ecosystem-pill-name">Career Studio</span>
+              <span class="ecosystem-pill-desc">职业档案与求职</span>
+            </a>
+            <a class="ecosystem-pill" href="https://github.com/jonathanzhuxh/meta_ai_context" target="_blank" rel="noopener noreferrer">
+              <span class="ecosystem-pill-name">meta_ai_context</span>
+              <span class="ecosystem-pill-desc">跨模型个人上下文</span>
+            </a>
+            <a class="ecosystem-pill" href="https://github.com/jonathanzhuxh/meta_obsidian" target="_blank" rel="noopener noreferrer">
+              <span class="ecosystem-pill-name">meta_obsidian</span>
+              <span class="ecosystem-pill-desc">Github Vault 源文件库</span>
+            </a>
+          </div>
+        </section>
+
         <footer class="archive-colophon" aria-label="维基说明">
           <span>AES-256-GCM 浏览器本地内存解密</span>
-          <span>LifeWiki · 第一人称个人维基</span>
+          <span>LifeWiki · 个人旗舰维基</span>
         </footer>
       </section>
 

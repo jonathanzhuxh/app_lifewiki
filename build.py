@@ -407,7 +407,7 @@ def build_archive_dict():
     archive = {
         "schemaVersion": 3,
         "meta": {
-            "title": meta.get("title", "个人维基 · LifeWiki"),
+            "title": meta.get("title", "LifeWiki · 我"),
             "subtitle": meta.get("subtitle", ""),
             "owner": meta.get("owner", ""),
             "recipient": meta.get("recipient", ""),

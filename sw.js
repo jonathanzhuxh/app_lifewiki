@@ -1,14 +1,14 @@
 'use strict';
 
-const CACHE_NAME = 'personal-wiki-shell-v5';
+const CACHE_NAME = 'personal-wiki-shell-v6';
 const SHELL_URLS = [
   './',
-  './manifest.webmanifest?v=4',
-  './assets/icon-180.png?v=4',
-  './assets/icon-192.png?v=4',
-  './assets/icon-512.png?v=4',
-  './site/app.css?v=4',
-  './site/app.js?v=4',
+  './manifest.webmanifest?v=5',
+  './assets/icon-180.png?v=5',
+  './assets/icon-192.png?v=5',
+  './assets/icon-512.png?v=5',
+  './site/app.css?v=5',
+  './site/app.js?v=5',
 ];
 
 self.addEventListener('install', (event) => {

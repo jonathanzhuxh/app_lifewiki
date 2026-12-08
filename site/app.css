@@ -1,5 +1,5 @@
 /* =========================================================
-   Personal Wiki · 与个人主页 (jonathanzhuxh.github.io)
+   LifeWiki · 与个人主页 (jonathanzhuxh.github.io)
    完全统一的 Slate / Crisp White 现代编辑风样式表
    ========================================================= */
 
@@ -1489,8 +1489,67 @@ mark {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.ecosystem-strip {
+  margin-top: 28px;
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.ecosystem-strip-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.ecosystem-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ecosystem-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.4;
+  transition: border-color 0.15s ease-out, background 0.15s ease-out, transform 0.15s ease-out;
+}
+
+.ecosystem-pill:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+.ecosystem-pill-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--heading);
+}
+
+.ecosystem-pill:hover .ecosystem-pill-name {
+  color: var(--accent);
+}
+
+.ecosystem-pill-desc {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .archive-colophon {
-  margin-top: 34px;
+  margin-top: 26px;
   padding-top: 18px;
   border-top: 1px solid var(--border);
   display: flex;
@@ -1527,6 +1586,7 @@ mark {
 .crumb-cat-btn:focus-visible,
 .infobox-link:focus-visible,
 .infobox-peer-btn:focus-visible,
+.ecosystem-pill:focus-visible,
 .pill:focus-visible,
 .ref-btn:focus-visible,
 .inline-link:focus-visible,
@@ -1620,7 +1680,8 @@ mark {
   .toc-chip,
   .mode-btn,
   .crumb-cat-btn,
-  .infobox-peer-btn {
+  .infobox-peer-btn,
+  .ecosystem-pill {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
