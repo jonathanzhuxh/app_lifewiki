@@ -411,12 +411,13 @@ function linkifyPlainSegment(escapedSegment, selfId) {
 }
 
 function renderFormattedPlain(rawChunk, selfId) {
+  if (!rawChunk) return '';
   const escaped = escapeHtml(rawChunk);
-  const parts = escaped.split(/(\*\*.+?\*\*|\*[^*\n]+?\*)/g);
+  const parts = escaped.split(/(`[^`\n]+?`|\*[^*\n]+?\*)/g);
   return parts
     .map((part) => {
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-        return `<strong>${linkifyPlainSegment(part.slice(2, -2), selfId)}</strong>`;
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return `<code>${part.slice(1, -1)}</code>`;
       }
       if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
         return `<em>${linkifyPlainSegment(part.slice(1, -1), selfId)}</em>`;
@@ -426,9 +427,9 @@ function renderFormattedPlain(rawChunk, selfId) {
     .join('');
 }
 
-function renderRichParagraph(text, selfId) {
-  const str = String(text ?? '');
-  const tokens = str.split(/(\[\[[^\]|]+(?:\|[^\]]+)?\]\])/g);
+function renderInlineTokens(chunk, selfId) {
+  if (!chunk) return '';
+  const tokens = chunk.split(/(\[\[[^\]|]+(?:\|[^\]]+)?\]\])/g);
   return tokens
     .map((tok) => {
       const m = tok.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/);
@@ -438,6 +439,19 @@ function renderRichParagraph(text, selfId) {
         return renderExplicitTarget(target, label, selfId);
       }
       return renderFormattedPlain(tok, selfId);
+    })
+    .join('');
+}
+
+function renderRichParagraph(text, selfId) {
+  const str = String(text ?? '');
+  const boldParts = str.split(/(\*\*[^*\n]+?\*\*)/g);
+  return boldParts
+    .map((part) => {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return `<strong>${renderInlineTokens(part.slice(2, -2), selfId)}</strong>`;
+      }
+      return renderInlineTokens(part, selfId);
     })
     .join('');
 }
@@ -627,7 +641,7 @@ function renderCloudCategoryFilters() {
     `<button type="button" class="pill ${activeCloudCategory === 'all' ? 'active' : ''}" data-cat="all">全貌 <span class="pill-count">${DATA.entries.length}</span></button>`,
     ...categories.map(
       (cat) =>
-        `<button type="button" class="pill ${activeCloudCategory === cat.id ? 'active' : ''}" data-cat="${escapeHtml(cat.id)}"><i class="cat-dot" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>${escapeHtml(cat.name)} <span class="pill-count">${counts[cat.id] || 0}</span></button>`
+        `<button type="button" class="pill cat-${escapeHtml(cat.id)} ${activeCloudCategory === cat.id ? 'active' : ''}" data-cat="${escapeHtml(cat.id)}"><i class="cat-dot" aria-hidden="true"></i>${escapeHtml(cat.name)} <span class="pill-count">${counts[cat.id] || 0}</span></button>`
     ),
   ];
 
@@ -673,7 +687,7 @@ function setCloudPreview(entry) {
   }
   const cat = catInfo(entry.category);
   bar.innerHTML = `
-    <span class="preview-cat-chip"><i class="cat-dot" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>${escapeHtml(cat.name)}</span>
+    <span class="preview-cat-chip cat-${escapeHtml(cat.id)}"><i class="cat-dot" aria-hidden="true"></i>${escapeHtml(cat.name)}</span>
     ${entry.year ? `<span class="preview-year">${escapeHtml(entry.year)}</span>` : ''}
     <strong class="preview-title">${escapeHtml(entry.title)}</strong>
     <span class="preview-summary">${escapeHtml(entry.summary || '')}</span>
@@ -690,7 +704,7 @@ function renderCloud() {
   cloud.innerHTML = entries
     .map((e) => {
       const cat = catInfo(e.category);
-      return `<button type="button" class="cloud-item weight-${e.weight}" data-id="${escapeHtml(e.id)}" data-cat="${escapeHtml(e.category)}" style="--item-accent:${escapeHtml(cat.color)}">${escapeHtml(e.cloudLabel || e.title)}</button>`;
+      return `<button type="button" class="cloud-item weight-${e.weight} cat-${escapeHtml(cat.id)}" data-id="${escapeHtml(e.id)}" data-cat="${escapeHtml(e.category)}">${escapeHtml(e.cloudLabel || e.title)}</button>`;
     })
     .join('');
 
@@ -725,7 +739,7 @@ function renderCatalog() {
       <section class="facet-group">
         <div class="facet-group-head">
           <div class="facet-group-title-wrap">
-            <h2 class="facet-group-title"><i class="cat-dot cat-dot-lg" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>${escapeHtml(cat.name)} · ${list.length}</h2>
+            <h2 class="facet-group-title cat-${escapeHtml(cat.id)}"><i class="cat-dot cat-dot-lg" aria-hidden="true"></i>${escapeHtml(cat.name)} · ${list.length}</h2>
             <p class="facet-group-desc">${escapeHtml(cat.desc || '')}</p>
           </div>
         </div>
@@ -736,7 +750,7 @@ function renderCatalog() {
               <div class="wiki-card life-card" data-open-id="${escapeHtml(e.id)}" role="button" tabindex="0">
                 <div class="card-body">
                   <div class="wiki-card-head">
-                    <span class="card-tag" style="color:${escapeHtml(cat.color)};background:color-mix(in srgb, ${escapeHtml(cat.color)} 10%, #ffffff)">${escapeHtml(cat.name)}</span>
+                    <span class="card-tag cat-badge cat-${escapeHtml(cat.id)}">${escapeHtml(cat.name)}</span>
                     <div class="card-head-right">
                       ${e.year ? `<span class="card-year-chip">${escapeHtml(e.year)}</span>` : ''}
                       ${e.isLongform ? `<span class="wiki-draft-badge">长篇${e.toc?.length ? ` · ${e.toc.length}章` : ''}</span>` : ''}
@@ -961,11 +975,12 @@ function renderEntryPage(id) {
 
   // 面包屑与头部
   entryCatLink.dataset.cat = entry.category;
-  entryCatLink.innerHTML = `<i class="cat-dot" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>${escapeHtml(cat.name)}`;
+  entryCatLink.className = `crumb-cat-btn cat-${escapeHtml(cat.id)}`;
+  entryCatLink.innerHTML = `<i class="cat-dot" aria-hidden="true"></i>${escapeHtml(cat.name)}`;
   document.getElementById('entryChars').textContent = entry.isDraft ? '待补充' : formatChars(entry.charCount);
 
   const kickerParts = [
-    `<span class="card-tag" style="color:${escapeHtml(cat.color)};background:color-mix(in srgb, ${escapeHtml(cat.color)} 10%, #ffffff)">${escapeHtml(cat.name)}</span>`,
+    `<span class="card-tag cat-badge cat-${escapeHtml(cat.id)}">${escapeHtml(cat.name)}</span>`,
   ];
   if (entry.year) kickerParts.push(`<span class="card-year-chip">${escapeHtml(entry.year)}</span>`);
   if (entry.isLongform) {
@@ -1062,7 +1077,7 @@ function renderEntryPage(id) {
     : '';
 
   infoboxEl.innerHTML = `
-    <div class="infobox-head" style="--cat-accent:${escapeHtml(cat.color)}">
+    <div class="infobox-head cat-${escapeHtml(cat.id)}">
       <span class="infobox-head-badge">${escapeHtml(cat.name)}</span>
       <div class="infobox-head-title">${escapeHtml(entry.cloudLabel || entry.title)}</div>
     </div>

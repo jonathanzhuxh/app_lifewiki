@@ -786,11 +786,19 @@ mark {
   margin-bottom: 16px;
 }
 
+.cat-traits        { --cat-accent: #0f766e; }
+.cat-philosophy    { --cat-accent: #0d9488; }
+.cat-interests     { --cat-accent: #059669; }
+.cat-relationships { --cat-accent: #475569; }
+.cat-spaces        { --cat-accent: #0284c7; }
+.cat-events        { --cat-accent: #334155; }
+
 .cat-dot {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: var(--cat-accent, var(--accent));
   margin-right: 6px;
   vertical-align: middle;
 }
@@ -802,7 +810,12 @@ mark {
 }
 
 .pill.active .cat-dot {
-  background: #ffffff !important;
+  background: #ffffff;
+}
+
+.card-tag.cat-badge {
+  color: var(--cat-accent, var(--accent));
+  background: color-mix(in srgb, var(--cat-accent, var(--accent)) 10%, #ffffff);
 }
 
 .pill-count {
@@ -856,10 +869,9 @@ mark {
 }
 
 .cloud-item {
-  --item-accent: var(--accent);
   appearance: none;
-  border: 1px solid color-mix(in srgb, var(--item-accent) 20%, var(--border));
-  background: color-mix(in srgb, var(--item-accent) 5%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--cat-accent, var(--accent)) 20%, var(--border));
+  background: color-mix(in srgb, var(--cat-accent, var(--accent)) 5%, var(--card));
   color: var(--heading);
   font-family: var(--font-sans);
   line-height: 1.35;
@@ -879,8 +891,8 @@ mark {
   font-size: clamp(1rem, 1.8vw, 1.18rem);
   font-weight: 700;
   padding: 8px 18px;
-  border-color: color-mix(in srgb, var(--item-accent) 34%, var(--border));
-  background: color-mix(in srgb, var(--item-accent) 9%, var(--card));
+  border-color: color-mix(in srgb, var(--cat-accent, var(--accent)) 34%, var(--border));
+  background: color-mix(in srgb, var(--cat-accent, var(--accent)) 9%, var(--card));
 }
 
 .cloud-item.weight-2 {
@@ -900,8 +912,8 @@ mark {
 .cloud-item:hover,
 .cloud-item:focus-visible {
   transform: translateY(-2px);
-  border-color: var(--item-accent);
-  background: color-mix(in srgb, var(--item-accent) 14%, #ffffff);
+  border-color: var(--cat-accent, var(--accent));
+  background: color-mix(in srgb, var(--cat-accent, var(--accent)) 14%, #ffffff);
   color: var(--heading);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
   opacity: 1 !important;
@@ -912,8 +924,8 @@ mark {
 }
 
 .cloud-item.is-highlighted {
-  border-color: var(--item-accent);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--item-accent) 18%, transparent);
+  border-color: var(--cat-accent, var(--accent));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--cat-accent, var(--accent)) 18%, transparent);
 }
 
 .cloud-preview-bar {
@@ -1326,6 +1338,14 @@ mark {
 
 .reader-content ul.reader-list li { margin-bottom: 6px; }
 .reader-content strong { color: var(--heading); font-weight: 600; }
+.reader-content code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--card-hi);
+  color: var(--heading);
+}
 
 .reader-quote {
   margin: 0 0 18px;
