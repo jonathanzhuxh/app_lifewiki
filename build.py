@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-LifeWiki 个人维基归档构建脚本 (零第三方依赖 · Schema v2)
+LifeWiki 个人维基归档构建脚本 (零第三方依赖 · Schema v3)
 
-本脚本只负责把五目录结构（events / thoughts / interests / people / stories）与
-archive_meta.json 整理成明文 JSON（--out），**不做加密、不接触任何密码**。
+本脚本只负责把六大自我词条目录（traits / philosophy / interests / relationships / spaces / events）、
+people/ 人物目录与 archive_meta.json 整理成明文 JSON（--out），**不做加密、不接触任何密码**。
 加密由 meta_obsidian 的 `.github/scripts/encrypt-envelope.mjs` 使用公钥信封加密完成：
   CI/本机只持有公钥；私钥由 Vault 派生密钥保护，登录私人领域后在浏览器自动解开。
 
@@ -21,6 +21,16 @@ from pathlib import Path
 
 CONTENT_DIR = Path(__file__).parent / "content"
 WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
+
+CATEGORY_DEFS = [
+    {"id": "traits", "name": "性格与特质", "desc": "自我底色、处世习惯与跨界角色定位。", "color": "#0f766e"},
+    {"id": "philosophy", "name": "观点与哲学", "desc": "历史觉醒、心学信仰、制度构想与工程方法论。", "color": "#0d9488"},
+    {"id": "interests", "name": "兴趣爱好", "desc": "地图铁路、航天星舰、J-Pop、体育与养猫日常。", "color": "#059669"},
+    {"id": "relationships", "name": "人际关系", "desc": "家族渊源、挚友同频、婚姻育儿与止损边界。", "color": "#475569"},
+    {"id": "spaces", "name": "生活空间", "desc": "上海老弄堂、校园与职场版图，以及南洋榜鹅。", "color": "#0284c7"},
+    {"id": "events", "name": "人生事件", "desc": "嵌入时代坐标的人生转折、职场攻坚与完整纪实。", "color": "#334155"},
+]
+CATEGORY_MAP = {c["id"]: c for c in CATEGORY_DEFS}
 
 
 # ---------------- Frontmatter & Markdown 解析 ----------------
@@ -78,11 +88,19 @@ def normalize_list(val):
     return []
 
 
-def parse_order(val, default=9999):
+def parse_int(val, default):
     try:
         return int(val) if val is not None and str(val).strip() != "" else default
     except (ValueError, TypeError):
         return default
+
+
+def parse_bool(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "yes", "1")
+    return False
 
 
 def extract_wikilinks(text: str):
@@ -157,63 +175,79 @@ def make_stable_id(prefix: str, idx: int, explicit_id: str = "") -> str:
     return f"{prefix}-{idx:03d}"
 
 
-def parse_card_file(md_path: Path, card_type: str, idx: int):
-    """Parse an atomic LifeWiki card from events/, thoughts/, or interests/."""
+def parse_entry_file(md_path: Path, category_id: str, idx: int):
+    """Parse a LifeWiki entry markdown file from one of the 6 category directories."""
     raw = md_path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(raw)
     heading_title, blocks, paragraphs, toc, char_count, wiki_links = parse_body_blocks(body)
 
-    title = fm.get("title") or heading_title or md_path.stem
+    title = str(fm.get("title") or heading_title or md_path.stem).strip()
+    cloud_label = str(fm.get("cloudLabel") or title).strip()
+    raw_weight = parse_int(fm.get("weight"), 2)
+    weight = max(1, min(3, raw_weight))
+
     plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
-    default_summary = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
+    default_summary = (plain_first[:96] + "…") if len(plain_first) > 96 else plain_first
 
     year_val = str(fm.get("year", "") or "").strip()
     era_val = str(fm.get("era", "") or "").strip()
-    facets = normalize_list(fm.get("facets"))
+    location_val = str(fm.get("location", "") or "").strip()
+    tags = normalize_list(fm.get("tags"))
     aliases = normalize_list(fm.get("aliases"))
     related = normalize_list(fm.get("related"))
 
-    card = {
-        "id": make_stable_id(card_type, idx, fm.get("id", "")),
-        "type": card_type,
+    explicit_longform = fm.get("isLongform")
+    if explicit_longform is not None and str(explicit_longform).strip() != "":
+        is_longform = parse_bool(explicit_longform)
+    else:
+        is_longform = char_count >= 3000 or (len(toc) >= 3 and char_count >= 2500)
+
+    entry = {
+        "id": make_stable_id(category_id, idx, fm.get("id", "")),
+        "category": category_id,
+        "categoryName": CATEGORY_MAP[category_id]["name"],
         "title": title,
+        "cloudLabel": cloud_label,
+        "weight": weight,
         "year": year_val,
         "era": era_val,
-        "location": str(fm.get("location", "") or "").strip(),
-        "facets": facets,
+        "location": location_val,
+        "tags": tags,
         "aliases": aliases,
         "related": related,
         "summary": str(fm.get("summary", "") or "").strip() or default_summary,
         "updated": str(fm.get("updated", "") or "").strip(),
+        "isLongform": is_longform,
         "isDraft": char_count == 0,
         "paragraphs": paragraphs,
         "charCount": char_count,
         "wikiLinks": wiki_links,
-        "_order": parse_order(fm.get("order")),
+        "_order": parse_int(fm.get("order"), 9999),
+        "_rawWeight": raw_weight,
         "_filename": md_path.name,
         "_stem": md_path.stem,
     }
     if toc:
-        card["toc"] = toc
+        entry["toc"] = toc
     if blocks:
-        card["blocks"] = blocks
-    return card
+        entry["blocks"] = blocks
+    return entry
 
 
 def parse_person_file(md_path: Path, idx: int):
-    """Parse a person card from people/."""
+    """Parse an independent person card from people/."""
     raw = md_path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(raw)
 
     title_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    name = fm.get("name") or (title_match.group(1).strip() if title_match else md_path.stem)
+    name = str(fm.get("name") or (title_match.group(1).strip() if title_match else md_path.stem)).strip()
     if title_match:
         body = body[title_match.end() :].strip()
 
     paragraphs = [p.strip() for p in body.splitlines() if p.strip()]
     note = " ".join(paragraphs)
     aliases = normalize_list(fm.get("aliases"))
-    facets = normalize_list(fm.get("facets"))
+    tags = normalize_list(fm.get("tags"))
     related = normalize_list(fm.get("related"))
     wiki_links = extract_wikilinks(note)
 
@@ -224,14 +258,14 @@ def parse_person_file(md_path: Path, idx: int):
         "role": str(fm.get("role", "") or "").strip(),
         "note": note,
         "charCount": len(strip_wikilink_markup(note)),
-        "_order": parse_order(fm.get("order")),
+        "_order": parse_int(fm.get("order"), 9999),
         "_filename": md_path.name,
         "_stem": md_path.stem,
     }
     if aliases:
         person["aliases"] = aliases
-    if facets:
-        person["facets"] = facets
+    if tags:
+        person["tags"] = tags
     if related:
         person["related"] = related
     if wiki_links:
@@ -239,64 +273,36 @@ def parse_person_file(md_path: Path, idx: int):
     return person
 
 
-def parse_story_file(md_path: Path, idx: int):
-    """Parse a preserved long-form story from stories/."""
-    raw = md_path.read_text(encoding="utf-8")
-    fm, body = parse_frontmatter(raw)
-    heading_title, blocks, paragraphs, toc, char_count, wiki_links = parse_body_blocks(body)
-
-    title = fm.get("title") or heading_title or md_path.stem
-    plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
-    default_tagline = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
-
-    story = {
-        "id": make_stable_id("story", idx, fm.get("id", "")),
-        "type": "story",
-        "title": title,
-        "category": str(fm.get("category", "专题故事") or "专题故事").strip(),
-        "tagline": str(fm.get("tagline", "") or "").strip() or default_tagline,
-        "year": str(fm.get("year", "") or "").strip(),
-        "era": str(fm.get("era", "") or "").strip(),
-        "location": str(fm.get("location", "") or "").strip(),
-        "facets": normalize_list(fm.get("facets")),
-        "aliases": normalize_list(fm.get("aliases")),
-        "related": normalize_list(fm.get("related")),
-        "paragraphs": paragraphs,
-        "charCount": char_count,
-        "wikiLinks": wiki_links,
-        "_order": parse_order(fm.get("order")),
-        "_filename": md_path.name,
-        "_stem": md_path.stem,
-    }
-    if toc:
-        story["toc"] = toc
-    if blocks:
-        story["blocks"] = blocks
-    return story
-
-
-def sort_key_year_order(item):
+def sort_key_entry(item):
     year_match = re.search(r"\d{4}", item.get("year") or "")
     year_num = int(year_match.group(0)) if year_match else 9999
+    if item["category"] == "events":
+        return (year_num, item["_order"], item["_filename"])
     return (item["_order"], year_num, item["_filename"])
 
 
 # ---------------- 校验与归档构建 ----------------
 def validate_archive(archive_data: dict, stems_map: dict):
     warnings = []
-    valid_eras = {e["id"] for e in archive_data["meta"].get("eras", []) if e.get("id")}
-    valid_facets = {f["name"] for f in archive_data["meta"].get("facets", []) if f.get("name")}
+    meta = archive_data["meta"]
+    valid_eras = {e["id"] for e in meta.get("eras", []) if e.get("id")}
+    era_coverage = {e_id: 0 for e_id in valid_eras}
 
+    # 检查全局唯一 ID
+    seen_ids = set()
+    for item in archive_data["entries"] + archive_data["people"]:
+        item_id = item["id"]
+        if item_id in seen_ids:
+            warnings.append(f"存在重复实体 ID: {item_id}")
+        seen_ids.add(item_id)
+
+    # 注册合法目标索引
     known_targets = set(stems_map.keys())
-    for c in archive_data["cards"]:
-        known_targets.add(c["title"])
-        known_targets.add(c["id"])
-        for a in c.get("aliases", []):
-            known_targets.add(a)
-    for s in archive_data["stories"]:
-        known_targets.add(s["title"])
-        known_targets.add(s["id"])
-        for a in s.get("aliases", []):
+    for e in archive_data["entries"]:
+        known_targets.add(e["title"])
+        known_targets.add(e["cloudLabel"])
+        known_targets.add(e["id"])
+        for a in e.get("aliases", []):
             known_targets.add(a)
     for p in archive_data["people"]:
         known_targets.add(p["name"])
@@ -307,32 +313,56 @@ def validate_archive(archive_data: dict, stems_map: dict):
             known_targets.add(m.group(2).strip())
         for a in p.get("aliases", []):
             known_targets.add(a)
-    for proj in archive_data["meta"].get("projectLinks", []):
+    for proj in meta.get("projectLinks", []):
         known_targets.add(proj["name"])
         for a in proj.get("aliases", []):
             known_targets.add(a)
 
-    def check_item(kind, label, item):
-        era = item.get("era", "")
-        if era and valid_eras and era not in valid_eras:
-            warnings.append(f"[{kind}] 「{label}」引用了不存在的 era: {era}")
-        for fac in item.get("facets", []):
-            if valid_facets and fac not in valid_facets:
-                warnings.append(f"[{kind}] 「{label}」使用了未定义的 facet: {fac}")
-        for wl in item.get("wikiLinks", []):
+    # 校验词条规则
+    for e in archive_data["entries"]:
+        label = e["title"]
+        cat = e["category"]
+        era = e.get("era", "")
+        if cat == "events":
+            if not era:
+                warnings.append(f"[events] 「{label}」缺少 era（人生事件必须绑定时代坐标）")
+            elif valid_eras and era not in valid_eras:
+                warnings.append(f"[events] 「{label}」引用了不存在的 era: {era}")
+            else:
+                era_coverage[era] += 1
+        else:
+            if era:
+                warnings.append(f"[{cat}] 「{label}」非人生事件却填写了 era={era}（仅 events 绑定时间轴与大历史）")
+
+        if e.get("_rawWeight") not in (1, 2, 3):
+            warnings.append(f"[{cat}] 「{label}」的 weight={e.get('_rawWeight')} 不在 1~3 范围内，已自动钳位")
+
+        for wl in e.get("wikiLinks", []):
             tgt = wl["target"]
             if tgt not in known_targets:
-                warnings.append(f"[{kind}] 「{label}」存在悬空双链: [[{tgt}]]")
-        for rel in item.get("related", []):
+                warnings.append(f"[{cat}] 「{label}」存在悬空双链: [[{tgt}]]")
+        for rel in e.get("related", []):
             if rel not in known_targets:
-                warnings.append(f"[{kind}] 「{label}」存在悬空 related 引用: {rel}")
+                warnings.append(f"[{cat}] 「{label}」存在悬空 related 引用: {rel}")
 
-    for c in archive_data["cards"]:
-        check_item(c["type"], c["title"], c)
-    for s in archive_data["stories"]:
-        check_item("story", s["title"], s)
     for p in archive_data["people"]:
-        check_item("person", p["name"], p)
+        for wl in p.get("wikiLinks", []):
+            tgt = wl["target"]
+            if tgt not in known_targets:
+                warnings.append(f"[people] 「{p['name']}」存在悬空双链: [[{tgt}]]")
+        for rel in p.get("related", []):
+            if rel not in known_targets:
+                warnings.append(f"[people] 「{p['name']}」存在悬空 related 引用: {rel}")
+
+    # 校验 6 大类与 15 时代覆盖
+    for cat_def in meta.get("categories", []):
+        cid = cat_def["id"]
+        if meta["categoryCounts"].get(cid, 0) == 0:
+            warnings.append(f"类别「{cat_def['name']} ({cid})」为空")
+
+    for e_id, cnt in sorted(era_coverage.items()):
+        if cnt == 0:
+            warnings.append(f"时代 {e_id} 没有任何 events 词条覆盖")
 
     return warnings
 
@@ -340,30 +370,27 @@ def validate_archive(archive_data: dict, stems_map: dict):
 def build_archive_dict():
     meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
 
-    events_dir = CONTENT_DIR / "events"
-    thoughts_dir = CONTENT_DIR / "thoughts"
-    interests_dir = CONTENT_DIR / "interests"
-    people_dir = CONTENT_DIR / "people"
-    stories_dir = CONTENT_DIR / "stories"
+    meta_cats = {c["id"]: c for c in meta.get("categories", []) if c.get("id")}
+    categories = []
+    for cdef in CATEGORY_DEFS:
+        merged = {**cdef, **meta_cats.get(cdef["id"], {})}
+        categories.append(merged)
 
-    def load_cards(directory: Path, card_type: str):
-        if not directory.is_dir():
-            return []
-        files = sorted(fp for fp in directory.glob("*.md") if not fp.name.startswith("_"))
-        parsed = [parse_card_file(fp, card_type, i) for i, fp in enumerate(files)]
-        parsed.sort(key=sort_key_year_order)
+    entries = []
+    category_counts = {}
+    for cdef in categories:
+        cid = cdef["id"]
+        dir_path = CONTENT_DIR / cid
+        files = sorted(fp for fp in dir_path.glob("*.md") if not fp.name.startswith("_")) if dir_path.is_dir() else []
+        parsed = [parse_entry_file(fp, cid, i) for i, fp in enumerate(files)]
+        parsed.sort(key=sort_key_entry)
         for i, item in enumerate(parsed):
-            if re.match(rf"^{re.escape(card_type)}-\d+$", item["id"]):
-                item["id"] = f"{card_type}-{i:03d}"
-        return parsed
+            if re.match(rf"^{re.escape(cid)}-\d+$", item["id"]):
+                item["id"] = f"{cid}-{i:03d}"
+        category_counts[cid] = len(parsed)
+        entries.extend(parsed)
 
-    events = load_cards(events_dir, "event")
-    thoughts = load_cards(thoughts_dir, "thought")
-    interests = load_cards(interests_dir, "interest")
-
-    all_cards = events + thoughts + interests
-
-    # 人物传
+    people_dir = CONTENT_DIR / "people"
     people_files = sorted(fp for fp in people_dir.glob("*.md") if not fp.name.startswith("_")) if people_dir.is_dir() else []
     parsed_people = [parse_person_file(fp, i) for i, fp in enumerate(people_files)]
     parsed_people.sort(key=lambda x: (x["_order"], x["_filename"]))
@@ -371,66 +398,49 @@ def build_archive_dict():
         if re.match(r"^person-\d+$", p["id"]):
             p["id"] = f"person-{i:03d}"
 
-    # 专题故事
-    story_files = sorted(fp for fp in stories_dir.glob("*.md") if not fp.name.startswith("_")) if stories_dir.is_dir() else []
-    parsed_stories = [parse_story_file(fp, i) for i, fp in enumerate(story_files)]
-    parsed_stories.sort(key=lambda x: (x["_order"], x["_filename"]))
-    for i, s in enumerate(parsed_stories):
-        if re.match(r"^story-\d+$", s["id"]):
-            s["id"] = f"story-{i:03d}"
-
     stems_map = {}
-    for item in all_cards + parsed_stories:
+    for item in entries + parsed_people:
         stems_map[item["_stem"]] = item["id"]
-    for p in parsed_people:
-        stems_map[p["_stem"]] = p["id"]
 
-    # 清理内部排序键
-    for item in all_cards + parsed_stories + parsed_people:
-        item.pop("_order", None)
-        item.pop("_filename", None)
-        item.pop("_stem", None)
-
-    total_chars = (
-        sum(c["charCount"] for c in all_cards)
-        + sum(s["charCount"] for s in parsed_stories)
-        + sum(p["charCount"] for p in parsed_people)
-    )
+    total_chars = sum(e["charCount"] for e in entries) + sum(p["charCount"] for p in parsed_people)
 
     archive = {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "meta": {
-            "title": meta.get("title", "个人维基"),
+            "title": meta.get("title", "个人维基 · LifeWiki"),
             "subtitle": meta.get("subtitle", ""),
             "owner": meta.get("owner", ""),
             "recipient": meta.get("recipient", ""),
             "epigraph": meta.get("epigraph", ""),
             "epigraphSource": meta.get("epigraphSource", ""),
             "totalChars": total_chars,
-            "eventCount": len(events),
-            "thoughtCount": len(thoughts),
-            "interestCount": len(interests),
-            "cardCount": len(all_cards),
+            "entryCount": len(entries),
             "peopleCount": len(parsed_people),
-            "storyCount": len(parsed_stories),
-            "facets": meta.get("facets", []),
+            "categoryCounts": category_counts,
+            "categories": categories,
             "eras": meta.get("eras", []),
             "projectLinks": meta.get("projectLinks", []),
         },
-        "cards": all_cards,
+        "entries": entries,
         "people": parsed_people,
-        "stories": parsed_stories,
     }
 
     warnings = validate_archive(archive, stems_map)
+
+    for item in entries + parsed_people:
+        item.pop("_order", None)
+        item.pop("_rawWeight", None)
+        item.pop("_filename", None)
+        item.pop("_stem", None)
+
     return archive, warnings
 
 
 def main():
-    parser = argparse.ArgumentParser(description="整理 LifeWiki 个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
+    parser = argparse.ArgumentParser(description="整理 LifeWiki v3 个人维基文稿为明文 JSON（加密由 encrypt-envelope.mjs 完成）")
     parser.add_argument("--source-dir", type=Path, help="直接指定本地 app/personal_wiki 目录（CI/Actions 用）")
     parser.add_argument("--out", type=Path, required=False, help="输出明文 JSON（交给 encrypt-envelope.mjs 加密，切勿提交）")
-    parser.add_argument("--strict", action="store_true", help="存在悬空双链或无效 era/facet 时返回非零退出码")
+    parser.add_argument("--strict", action="store_true", help="存在告警时返回非零退出码")
     args = parser.parse_args()
 
     global CONTENT_DIR
@@ -439,14 +449,11 @@ def main():
 
     archive_data, warnings = build_archive_dict()
     m = archive_data["meta"]
-    stats = (
-        f"{m['eventCount']} events, {m['thoughtCount']} thoughts, {m['interestCount']} interests, "
-        f"{m['peopleCount']} people, {m['storyCount']} stories, "
-        f"{m['totalChars']:,} total characters."
-    )
+    cat_summary = ", ".join(f"{c['id']}:{m['categoryCounts'].get(c['id'], 0)}" for c in m["categories"])
+    stats = f"{m['entryCount']} entries ({cat_summary}), {m['peopleCount']} people, {m['totalChars']:,} total characters."
 
     if warnings:
-        print(f"[WARN] 检测到 {len(warnings)} 条引用告警：", file=sys.stderr)
+        print(f"[WARN] 检测到 {len(warnings)} 条校验告警：", file=sys.stderr)
         for w in warnings:
             print(f"  - {w}", file=sys.stderr)
         if args.strict:

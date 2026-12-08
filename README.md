@@ -1,22 +1,18 @@
 # 个人维基 · LifeWiki (`app_personal_wiki`)
 
-以原子化**人生卡片（Life Cards）**为核心架构的私人个人维基 PWA 应用，挂载于 `/private/` 端到端加密体系。
+以「我」为核心的第一人称多元个人维基 PWA 应用，挂载于 `/private/` 端到端加密体系。
 
-## 四栏视图与多维投影
+## 三栏结构与词云架构
 
-- **关于我（`#me`）**：以「我」为中心，按 6 个横向自我切面（自我与原则、观念与思想、兴趣与热爱、家族与根脉、职场与迁移、情感与陪伴）并联聚合观点、热爱与关键事件卡片，内置全局全文检索。
-- **时间轴（`#timeline`）**：保留 15 个时代段「大历史 × 个人史」双轨骨架，右侧由带时间坐标的事件卡自动串联，并可一键叠加同时期形成的观点、热爱与长篇故事。
-- **人物（`#people`）**：重要人物卡片，支持关系筛选与全库卡片/故事自动反链。
-- **故事（`#stories`）**：完整保留的 4 篇长篇纪实与专题故事。
+- **关于我（`#me`）**：首页即多元词条云（词条直接上云，人物不上云）。涵盖六大自我维度：`性格与特质`、`观点与哲学`、`兴趣爱好`、`人际关系`、`生活空间`、`人生事件`，支持维度高亮聚焦、词云/目录双模切换与全局检索（`/` 快捷键）。
+- **整页 Wiki 漫游（`#entry/<id>`）**：点击词云、文内 `[[双链]]`、时间轴事件或人物反链，直接整页切换进入维基词条页（左侧正文 + 右侧 Infobox 属性框 + 文末双向引用图谱），支持浏览器原生前进/后退。
+- **时间轴（`#timeline`）**：专为 `人生事件` 服务的 15 个时代段「大历史 × 个人史」双轨时间线（4 篇完整长篇纪实融于对应时代节点）。
+- **人物（`#people`）**：独立人物名录与关系筛选，接入全库词条双向反链。
 
-## 数据源与安全构建
+## 数据源与 AI 执笔流
 
-- 源文件库位于私有仓库 `meta_obsidian/app/personal_wiki/`（五目录：`events/`、`thoughts/`、`interests/`、`people/`、`stories/` + `archive_meta.json`）。
-- 支持三重关联：Obsidian 原生 `[[双链]]` + YAML frontmatter（`era`/`year`/`facets`/`related`）+ 全库自动人物与别名匹配。
-- 构建与加密流水线由 `meta_obsidian/.github/workflows/sync-personal-wiki.yml` 自动执行：
-  1. `python3 build.py --source-dir <source> --out /tmp/archive.json` 生成 Schema v2 明文 JSON；
-  2. `encrypt-envelope.mjs` 使用 `personal-wiki-key.json` 公钥信封加密生成 `personal-wiki-data.enc.json` 并推送回本仓库；
-  3. 浏览器登录私人领域后，仅在本地内存解密展示，Service Worker 严禁缓存任何 `/private/`、密文或密钥配置。
+- 源文件库位于私有仓库 `meta_obsidian/app/personal_wiki/`（六大词条目录 `traits/`、`philosophy/`、`interests/`、`relationships/`、`spaces/`、`events/` + 人物目录 `people/` + `archive_meta.json`）。
+- 协作规范见 `meta_obsidian/app/personal_wiki/AUTHORING_PROTOCOL.md`：用户输入故事/观点或同步职业事实 → AI 按第一人称去 AI 腔起草/修订词条 → 用户审核确认后由 GitHub Actions 公钥加密发布 `personal-wiki-data.enc.json`。
 
 ## 本地干跑与校验
 

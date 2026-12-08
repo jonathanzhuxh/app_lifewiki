@@ -10,16 +10,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="个人维基">
-  <title>个人维基 · Jonathan ZHU</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=3">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=3">
+  <title>个人维基 · LifeWiki</title>
+  <link rel="manifest" href="manifest.webmanifest?v=4">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=4">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=3">
+  <link rel="stylesheet" href="./site/app.css?v=4">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=3"></script>
+  <script type="module" src="./site/app.js?v=4"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="个人维基身份验证">
@@ -63,28 +63,24 @@
         <a class="wiki-tab active" data-nav="me" href="#me">关于我</a>
         <a class="wiki-tab" data-nav="timeline" href="#timeline">时间轴</a>
         <a class="wiki-tab" data-nav="people" href="#people">人物</a>
-        <a class="wiki-tab" data-nav="stories" href="#stories">故事</a>
       </div>
     </nav>
 
     <main class="main-container history-page">
       <section class="view-section" id="view-me">
-        <section id="heroSection" class="archive-hero" aria-labelledby="overview-title">
-          <div class="archive-meta-row">
-            <span class="archive-recipient" id="heroRecipient"></span>
-            <span class="archive-total-stats" id="heroStats"></span>
+        <header class="me-compact-header" aria-labelledby="overview-title">
+          <div class="me-header-top">
+            <div>
+              <h1 id="overview-title">个人维基 · 我</h1>
+              <p class="me-subtitle" id="heroSubtitle"></p>
+            </div>
+            <span class="me-stats-chip" id="heroStats"></span>
           </div>
-
-          <div class="archive-title-block">
-            <h1 id="overview-title">个人维基</h1>
-            <p class="archive-subtitle" id="heroSubtitle"></p>
-          </div>
-
-          <figure class="archive-quote">
-            <blockquote class="hero-epigraph" id="heroEpigraph"></blockquote>
-            <figcaption class="hero-source" id="heroSource"></figcaption>
-          </figure>
-        </section>
+          <blockquote class="me-epigraph" id="heroEpigraphWrap">
+            <span id="heroEpigraph"></span>
+            <cite id="heroSource"></cite>
+          </blockquote>
+        </header>
 
         <div class="archive-search-wrap">
           <label class="archive-search-box" for="searchInput">
@@ -95,37 +91,74 @@
             <input
               type="search"
               id="searchInput"
-              placeholder="全文检索事件、观点、热爱、人物与故事…"
-              aria-label="全文检索事件、观点、热爱、人物与故事"
+              placeholder="全文检索词条、观点、事件、空间与人物…（按 / 聚焦）"
+              aria-label="全文检索词条、观点、事件、空间与人物"
               autocomplete="off"
               spellcheck="false"
             >
           </label>
         </div>
 
-        <section class="me-toolbar" aria-label="关于我切面与卡片筛选">
-          <div class="me-toolbar-row">
-            <span class="me-filter-label">横向切面</span>
-            <div class="filter-pills" id="meFacetFilters"></div>
+        <div class="cloud-controls" aria-label="维度高亮与视图切换">
+          <div class="filter-pills" id="cloudCatFilters"></div>
+          <div class="mode-switch" id="cloudModeToggle" role="group" aria-label="展示模式">
+            <button type="button" class="mode-btn active" data-mode="cloud">词云</button>
+            <button type="button" class="mode-btn" data-mode="catalog">目录</button>
           </div>
-          <div class="me-toolbar-row">
-            <span class="me-filter-label">卡片类型</span>
-            <div class="filter-pills" id="meTypeFilters">
-              <button type="button" class="pill active" data-type="core">观点与热爱</button>
-              <button type="button" class="pill" data-type="all">全部卡片（含事件）</button>
-              <button type="button" class="pill" data-type="thought">观点</button>
-              <button type="button" class="pill" data-type="interest">热爱</button>
-              <button type="button" class="pill" data-type="event">事件</button>
-            </div>
+        </div>
+
+        <section class="life-cloud-stage" id="lifeCloudWrap" aria-label="关于我词条云">
+          <div class="life-cloud" id="lifeCloud"></div>
+          <div class="cloud-preview-bar" id="cloudPreviewBar" aria-live="polite">
+            <span class="cloud-preview-hint">悬停或点击任意词条进入整页维基漫游；人物传记请见顶部「人物」栏。</span>
           </div>
         </section>
 
-        <div id="meCardsContainer"></div>
+        <section class="life-catalog hidden" id="lifeCatalog" aria-label="按六大类别浏览词条"></section>
 
         <footer class="archive-colophon" aria-label="维基说明">
           <span>AES-256-GCM 浏览器本地内存解密</span>
-          <span>LifeWiki · Personal Wiki</span>
+          <span>LifeWiki · 第一人称个人维基</span>
         </footer>
+      </section>
+
+      <section class="view-section hidden" id="view-entry" aria-label="维基词条正文">
+        <div class="entry-breadcrumb">
+          <div class="entry-crumb-left">
+            <button type="button" class="ghost-btn" id="entryBackBtn">← 返回</button>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <button type="button" class="crumb-cat-btn" id="entryCatLink"></button>
+          </div>
+          <span class="entry-chars" id="entryChars"></span>
+        </div>
+
+        <div class="entry-layout">
+          <article class="entry-main">
+            <header class="entry-header">
+              <div class="entry-kicker" id="entryKicker"></div>
+              <h1 class="entry-title" id="entryTitle"></h1>
+              <p class="entry-lead" id="entryLead"></p>
+              <nav class="reader-toc hidden" id="entryToc" aria-label="词条章节目录">
+                <div class="reader-toc-label">章节目录</div>
+                <div class="reader-toc-list" id="entryTocList"></div>
+              </nav>
+            </header>
+
+            <div class="reader-content entry-content" id="entryContent"></div>
+
+            <section class="reader-mentions hidden" id="entryRelations">
+              <div class="reader-mentions-label">关联网络 · 正向引用、反向链接与人物项目</div>
+              <div class="ref-links" id="entryRelationsList"></div>
+            </section>
+
+            <footer class="reader-footer">
+              <button type="button" class="nav-article-btn" id="prevEntryBtn">← 上一条</button>
+              <button type="button" class="nav-article-btn" id="nextEntryBtn">下一条 →</button>
+            </footer>
+          </article>
+
+          <aside class="entry-infobox" id="entryInfobox" aria-label="词条属性信息框"></aside>
+        </div>
       </section>
 
       <section class="view-section hidden" id="view-search">
@@ -140,13 +173,11 @@
 
       <section class="view-section hidden" id="view-timeline">
         <div class="group-header">
-          <h1 class="section-title">时间轴 · 大历史 × 个人史</h1>
+          <h1 class="section-title">时间轴 · 时代背景与人生事件</h1>
           <div class="group-rule" aria-hidden="true"></div>
-          <div class="filter-pills" id="timelineTypeFilters">
-            <button type="button" class="pill active" data-tfilter="all">全部卡片</button>
-            <button type="button" class="pill" data-tfilter="event">仅事件</button>
-            <button type="button" class="pill" data-tfilter="mind">观点·热爱</button>
-            <button type="button" class="pill" data-tfilter="story">故事</button>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-history"></i>大历史坐标</span>
+            <span class="legend-item"><i class="dot dot-personal"></i>人生事件</span>
           </div>
         </div>
         <div class="year-ruler" id="yearRuler"></div>
@@ -168,56 +199,7 @@
         </div>
         <div class="cards-grid" id="peopleGrid"></div>
       </section>
-
-      <section class="view-section hidden" id="view-stories">
-        <div class="group-header">
-          <h1 class="section-title">故事 · 长篇纪实与回望</h1>
-          <div class="group-rule" aria-hidden="true"></div>
-        </div>
-        <div class="cards-grid" id="storiesGrid"></div>
-      </section>
     </main>
-
-    <div class="reader-backdrop hidden" id="readerModal" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
-      <div class="reader-sheet">
-        <div class="reader-toolbar">
-          <div class="reader-crumb" id="readerCrumb">人生卡片</div>
-          <div class="reader-toolbar-right">
-            <span class="reader-chars" id="readerChars"></span>
-            <button type="button" class="icon-close" id="readerClose" aria-label="关闭阅读">关闭</button>
-          </div>
-        </div>
-
-        <article class="reader-body" id="readerScroll">
-          <header class="reader-header">
-            <div class="reader-years" id="readerYears"></div>
-            <h2 class="reader-title" id="readerTitle"></h2>
-            <div class="reader-location" id="readerLocation"></div>
-            <div class="reader-facets hidden" id="readerFacets"></div>
-            <div class="reader-era-box hidden" id="readerEraBox">
-              <div class="reader-era-label">同时代背景</div>
-              <ul id="readerEraList"></ul>
-            </div>
-            <div class="reader-toc hidden" id="readerToc">
-              <div class="reader-toc-label">章节目录</div>
-              <div class="reader-toc-list" id="readerTocList"></div>
-            </div>
-          </header>
-
-          <div class="reader-content" id="readerContent"></div>
-
-          <section class="reader-mentions hidden" id="readerMentions">
-            <div class="reader-mentions-label">关联卡片、人物与反向引用</div>
-            <div class="ref-links" id="readerMentionsList"></div>
-          </section>
-
-          <footer class="reader-footer">
-            <button type="button" class="nav-article-btn" id="prevArticleBtn">← 上一张</button>
-            <button type="button" class="nav-article-btn" id="nextArticleBtn">下一张 →</button>
-          </footer>
-        </article>
-      </div>
-    </div>
   </div>
 </body>
 </html>
