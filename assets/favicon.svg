@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f242b"/>
+      <stop offset="55%" stop-color="#12151a"/>
+      <stop offset="100%" stop-color="#090b0e"/>
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="256" cy="96" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tealGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect width="512" height="512" rx="112" fill="url(#ambientGlow)"/>
+  <!-- Open book body -->
+  <path d="M108 156 C108 134 128 124 164 124 C204 124 236 134 256 150 C276 134 308 124 348 124 C384 124 404 134 404 156 V350 C404 370 384 380 348 380 C306 380 274 370 256 356 C238 370 206 380 164 380 C128 380 108 370 108 350 Z" fill="#171c23" stroke="#f1f5f9" stroke-width="18" stroke-linejoin="round"/>
+  <!-- Left page lines -->
+  <rect x="142" y="182" width="76" height="16" rx="8" fill="#94a3b8"/>
+  <rect x="142" y="222" width="64" height="15" rx="7.5" fill="#64748b"/>
+  <rect x="142" y="262" width="76" height="15" rx="7.5" fill="#64748b"/>
+  <!-- Right page lines -->
+  <rect x="294" y="182" width="76" height="16" rx="8" fill="#94a3b8"/>
+  <rect x="294" y="222" width="64" height="15" rx="7.5" fill="#64748b"/>
+  <rect x="294" y="262" width="70" height="15" rx="7.5" fill="#64748b"/>
+  <!-- Glowing teal spine & timeline nodes -->
+  <line x1="256" y1="146" x2="256" y2="380" stroke="url(#tealGrad)" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="256" cy="146" r="15" fill="url(#tealGrad)" stroke="#0d1117" stroke-width="5"/>
+  <circle cx="256" cy="264" r="15" fill="url(#tealGrad)" stroke="#0d1117" stroke-width="5"/>
+  <circle cx="256" cy="380" r="15" fill="url(#tealGrad)" stroke="#0d1117" stroke-width="5"/>
+</svg>
