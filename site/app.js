@@ -16,6 +16,20 @@ const DEFAULT_CATEGORIES = [
   { id: 'spaces', name: '生活空间', desc: '上海老弄堂、校园与职场版图，以及南洋榜鹅。', color: '#0284c7' },
   { id: 'events', name: '人生事件', desc: '嵌入时代坐标的人生转折、职场攻坚与完整纪实。', color: '#334155' },
 ];
+const DEFAULT_CATEGORY_MAP = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
+
+const PEOPLE_RELATION_ORDER = [
+  '家人',
+  '亲属',
+  '远亲',
+  '挚友',
+  '朋友',
+  '同事',
+  '老师',
+  '师长',
+  '故人',
+  '小黑屋',
+];
 
 let standaloneLock = null;
 let DATA = null;
@@ -86,7 +100,12 @@ function formatChars(n) {
 }
 
 function catInfo(catId) {
-  return categoryById.get(catId) || DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
+  return (
+    categoryById.get(catId) ||
+    DEFAULT_CATEGORY_MAP.get(catId) ||
+    (DATA?.meta?.categories || DEFAULT_CATEGORIES)[0] ||
+    DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1]
+  );
 }
 
 // ---------- 规范化归档数据（支持 Schema v3 并兜底兼容 v2） ----------
@@ -95,17 +114,29 @@ function normalizeArchiveData(raw) {
 
   if (raw.schemaVersion === 3 || Array.isArray(raw.entries)) {
     const meta = raw.meta || {};
-    const metaCats = new Map((meta.categories || []).map((c) => [c.id, c]));
-    const categories = DEFAULT_CATEGORIES.map((d) => ({ ...d, ...(metaCats.get(d.id) || {}) }));
+    const rawMetaCats = Array.isArray(meta.categories) ? meta.categories.filter((c) => c && c.id) : [];
+    const seenCatIds = new Set();
+    const categories = [];
+    if (rawMetaCats.length > 0) {
+      for (const c of rawMetaCats) {
+        if (seenCatIds.has(c.id)) continue;
+        seenCatIds.add(c.id);
+        const fallback = DEFAULT_CATEGORY_MAP.get(c.id) || { id: c.id, name: c.id, desc: '', color: '#334155' };
+        categories.push({ ...fallback, ...c });
+      }
+    } else {
+      categories.push(...DEFAULT_CATEGORIES.map((d) => ({ ...d })));
+    }
     const catNameMap = new Map(categories.map((c) => [c.id, c.name]));
+    const fallbackCat = catNameMap.has('events') ? 'events' : (categories[0]?.id || 'events');
 
     const entries = (Array.isArray(raw.entries) ? raw.entries : []).map((e, idx) => {
-      const cat = catNameMap.has(e.category) ? e.category : 'events';
+      const cat = catNameMap.has(e.category) ? e.category : fallbackCat;
       return {
         ...e,
         id: e.id || `${cat}-${String(idx).padStart(3, '0')}`,
         category: cat,
-        categoryName: e.categoryName || catNameMap.get(cat),
+        categoryName: catNameMap.get(cat) || e.categoryName || cat,
         cloudLabel: e.cloudLabel || e.title,
         weight: Math.max(1, Math.min(3, Number(e.weight) || 2)),
         tags: Array.isArray(e.tags) ? e.tags : [],
@@ -475,6 +506,12 @@ function initMeta() {
     statsEl.textContent =
       `${DATA.meta.entryCount} 篇词条 · ${DATA.meta.peopleCount} 位人物 · ${formatChars(DATA.meta.totalChars)}`;
   }
+
+  const eventsName = catInfo('events')?.name || '人生阶段';
+  const timelineTitleEl = document.getElementById('timelineTitle');
+  const timelineLegendEl = document.getElementById('timelinePersonalLegend');
+  if (timelineTitleEl) timelineTitleEl.textContent = `时间轴 · 时代背景与${eventsName}`;
+  if (timelineLegendEl) timelineLegendEl.textContent = eventsName;
 }
 
 // ---------- 视图切换与路由 ----------
@@ -636,6 +673,9 @@ function renderCloudCategoryFilters() {
 
   const categories = DATA.meta.categories || DEFAULT_CATEGORIES;
   const counts = DATA.meta.categoryCounts || {};
+  if (activeCloudCategory !== 'all' && !categoryById.has(activeCloudCategory)) {
+    activeCloudCategory = 'all';
+  }
 
   const pills = [
     `<button type="button" class="pill ${activeCloudCategory === 'all' ? 'active' : ''}" data-cat="all">全貌 <span class="pill-count">${DATA.entries.length}</span></button>`,
@@ -832,7 +872,7 @@ function renderTimeline() {
             `
             )
             .join('')
-        : '<div class="timeline-empty-note">该时代暂无记录事件。</div>';
+        : '<div class="timeline-empty-note">该时代暂无记录。</div>';
 
       return `
         <div class="timeline-row" id="${escapeHtml(era.id)}">
@@ -862,12 +902,64 @@ function renderTimeline() {
 }
 
 // ---------- 板块 3：人物 ----------
+function renderPeopleFilters() {
+  const container = document.getElementById('peopleFilters');
+  if (!container) return;
+
+  const people = DATA.people || [];
+  const counts = new Map();
+  for (const p of people) {
+    const rel = String(p.relation || '故人').trim() || '故人';
+    counts.set(rel, (counts.get(rel) || 0) + 1);
+  }
+
+  const orderedRelations = [];
+  const seen = new Set();
+  for (const rel of PEOPLE_RELATION_ORDER) {
+    if (counts.has(rel)) {
+      orderedRelations.push(rel);
+      seen.add(rel);
+    }
+  }
+  for (const rel of counts.keys()) {
+    if (!seen.has(rel)) {
+      orderedRelations.push(rel);
+      seen.add(rel);
+    }
+  }
+
+  if (activeRelationFilter !== '全部' && !counts.has(activeRelationFilter)) {
+    activeRelationFilter = '全部';
+  }
+
+  const pills = [
+    `<button type="button" class="pill ${activeRelationFilter === '全部' ? 'active' : ''}" data-rel="全部">全部 <span class="pill-count">${people.length}</span></button>`,
+    ...orderedRelations.map(
+      (rel) =>
+        `<button type="button" class="pill ${activeRelationFilter === rel ? 'active' : ''}" data-rel="${escapeHtml(rel)}">${escapeHtml(rel)} <span class="pill-count">${counts.get(rel)}</span></button>`
+    ),
+  ];
+
+  container.innerHTML = pills.join('');
+  container.querySelectorAll('.pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeRelationFilter = btn.dataset.rel || '全部';
+      container.querySelectorAll('.pill').forEach((b) => b.classList.toggle('active', b === btn));
+      renderPeople();
+    });
+  });
+}
+
 function renderPeople() {
   const grid = document.getElementById('peopleGrid');
   if (!grid) return;
   const list = (DATA.people || [])
     .map((p, origIdx) => ({ ...p, _origIdx: origIdx }))
-    .filter((p) => activeRelationFilter === '全部' || p.relation === activeRelationFilter);
+    .filter((p) => {
+      if (activeRelationFilter === '全部') return true;
+      const rel = String(p.relation || '故人').trim() || '故人';
+      return rel === activeRelationFilter;
+    });
 
   grid.innerHTML = list
     .map((p) => {
@@ -1320,6 +1412,7 @@ function mountArchive(archiveData) {
   renderCloud();
   renderCatalog();
   renderTimeline();
+  renderPeopleFilters();
   renderPeople();
 
   if (!appInitialized) {
@@ -1361,16 +1454,6 @@ function bindAppEvents() {
     if (currentEntryIndex >= 0 && currentEntryIndex < currentEntryList.length - 1) {
       navigateToEntry(currentEntryList[currentEntryIndex + 1], currentEntryList);
     }
-  });
-
-  document.getElementById('peopleFilters')?.querySelectorAll('.pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeRelationFilter = btn.dataset.rel;
-      document
-        .querySelectorAll('#peopleFilters .pill')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      renderPeople();
-    });
   });
 
   document.addEventListener('keydown', (e) => {

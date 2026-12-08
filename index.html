@@ -11,20 +11,20 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="LifeWiki">
   <title>LifeWiki · Jonathan ZHU</title>
-  <link rel="manifest" href="manifest.webmanifest?v=7">
-  <link rel="icon" href="assets/favicon.ico?v=7" sizes="48x48">
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=7">
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=7">
-  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=7">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=7">
-  <link rel="shortcut icon" href="assets/favicon.ico?v=7">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=7">
+  <link rel="manifest" href="manifest.webmanifest?v=8">
+  <link rel="icon" href="assets/favicon.ico?v=8" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=8">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=8">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=8">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=8">
+  <link rel="shortcut icon" href="assets/favicon.ico?v=8">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=8">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=7">
+  <link rel="stylesheet" href="./site/app.css?v=8">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=7"></script>
+  <script type="module" src="./site/app.js?v=8"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="LifeWiki 身份验证">
@@ -96,8 +96,8 @@
             <input
               type="search"
               id="searchInput"
-              placeholder="全文检索词条、观点、事件、空间与人物…（按 / 聚焦）"
-              aria-label="全文检索词条、观点、事件、空间与人物"
+              placeholder="全文检索词条、观点、兴趣、人物与人生阶段…（按 / 聚焦）"
+              aria-label="全文检索词条、观点、兴趣、人物与人生阶段"
               autocomplete="off"
               spellcheck="false"
             >
@@ -119,7 +119,7 @@
           </div>
         </section>
 
-        <section class="life-catalog hidden" id="lifeCatalog" aria-label="按六大类别浏览词条"></section>
+        <section class="life-catalog hidden" id="lifeCatalog" aria-label="按类别浏览词条"></section>
 
         <section class="ecosystem-strip" aria-label="关联体系">
           <div class="ecosystem-strip-label">关联体系</div>
@@ -196,11 +196,11 @@
 
       <section class="view-section hidden" id="view-timeline">
         <div class="group-header">
-          <h1 class="section-title">时间轴 · 时代背景与人生事件</h1>
+          <h1 class="section-title" id="timelineTitle">时间轴 · 时代背景与人生阶段</h1>
           <div class="group-rule" aria-hidden="true"></div>
           <div class="legend">
             <span class="legend-item"><i class="dot dot-history"></i>大历史坐标</span>
-            <span class="legend-item"><i class="dot dot-personal"></i>人生事件</span>
+            <span class="legend-item"><i class="dot dot-personal"></i><span id="timelinePersonalLegend">人生阶段</span></span>
           </div>
         </div>
         <div class="year-ruler" id="yearRuler"></div>
@@ -211,14 +211,7 @@
         <div class="group-header">
           <h1 class="section-title">人物 · 生命中的坐标</h1>
           <div class="group-rule" aria-hidden="true"></div>
-          <div class="filter-pills" id="peopleFilters">
-            <button type="button" class="pill active" data-rel="全部">全部</button>
-            <button type="button" class="pill" data-rel="家人">家人</button>
-            <button type="button" class="pill" data-rel="挚友">挚友</button>
-            <button type="button" class="pill" data-rel="师长">师长</button>
-            <button type="button" class="pill" data-rel="故人">故人</button>
-            <button type="button" class="pill" data-rel="小黑屋">小黑屋</button>
-          </div>
+          <div class="filter-pills" id="peopleFilters" aria-label="按关系筛选人物"></div>
         </div>
         <div class="cards-grid" id="peopleGrid"></div>
       </section>

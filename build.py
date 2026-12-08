@@ -2,8 +2,8 @@
 """
 LifeWiki 个人维基归档构建脚本 (零第三方依赖 · Schema v3)
 
-本脚本只负责把六大自我词条目录（traits / philosophy / interests / relationships / spaces / events）、
-people/ 人物目录与 archive_meta.json 整理成明文 JSON（--out），**不做加密、不接触任何密码**。
+本脚本按 archive_meta.json 配置的自我词条类别（缺省为 traits / philosophy / interests / relationships / spaces / events）、
+people/ 人物目录与元数据整理成明文 JSON（--out），**不做加密、不接触任何密码**。
 加密由 meta_obsidian 的 `.github/scripts/encrypt-envelope.mjs` 使用公钥信封加密完成：
   CI/本机只持有公钥；私钥由 Vault 派生密钥保护，登录私人领域后在浏览器自动解开。
 
@@ -175,8 +175,8 @@ def make_stable_id(prefix: str, idx: int, explicit_id: str = "") -> str:
     return f"{prefix}-{idx:03d}"
 
 
-def parse_entry_file(md_path: Path, category_id: str, idx: int):
-    """Parse a LifeWiki entry markdown file from one of the 6 category directories."""
+def parse_entry_file(md_path: Path, category_id: str, idx: int, category_name: str = ""):
+    """Parse a LifeWiki entry markdown file from a configured category directory."""
     raw = md_path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(raw)
     heading_title, blocks, paragraphs, toc, char_count, wiki_links = parse_body_blocks(body)
@@ -205,7 +205,7 @@ def parse_entry_file(md_path: Path, category_id: str, idx: int):
     entry = {
         "id": make_stable_id(category_id, idx, fm.get("id", "")),
         "category": category_id,
-        "categoryName": CATEGORY_MAP[category_id]["name"],
+        "categoryName": category_name or CATEGORY_MAP.get(category_id, {}).get("name", category_id),
         "title": title,
         "cloudLabel": cloud_label,
         "weight": weight,
@@ -354,7 +354,7 @@ def validate_archive(archive_data: dict, stems_map: dict):
             if rel not in known_targets:
                 warnings.append(f"[people] 「{p['name']}」存在悬空 related 引用: {rel}")
 
-    # 校验 6 大类与 15 时代覆盖
+    # 校验已配置类别与时代覆盖
     for cat_def in meta.get("categories", []):
         cid = cat_def["id"]
         if meta["categoryCounts"].get(cid, 0) == 0:
@@ -370,11 +370,19 @@ def validate_archive(archive_data: dict, stems_map: dict):
 def build_archive_dict():
     meta = json.loads((CONTENT_DIR / "archive_meta.json").read_text(encoding="utf-8"))
 
-    meta_cats = {c["id"]: c for c in meta.get("categories", []) if c.get("id")}
+    raw_meta_cats = [c for c in meta.get("categories", []) if isinstance(c, dict) and c.get("id")]
     categories = []
-    for cdef in CATEGORY_DEFS:
-        merged = {**cdef, **meta_cats.get(cdef["id"], {})}
-        categories.append(merged)
+    seen_cids = set()
+    if raw_meta_cats:
+        for c in raw_meta_cats:
+            cid = c["id"]
+            if cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+            fallback = CATEGORY_MAP.get(cid, {"id": cid, "name": cid, "desc": "", "color": "#334155"})
+            categories.append({**fallback, **c})
+    else:
+        categories = [dict(cdef) for cdef in CATEGORY_DEFS]
 
     entries = []
     category_counts = {}
@@ -382,7 +390,7 @@ def build_archive_dict():
         cid = cdef["id"]
         dir_path = CONTENT_DIR / cid
         files = sorted(fp for fp in dir_path.glob("*.md") if not fp.name.startswith("_")) if dir_path.is_dir() else []
-        parsed = [parse_entry_file(fp, cid, i) for i, fp in enumerate(files)]
+        parsed = [parse_entry_file(fp, cid, i, category_name=cdef["name"]) for i, fp in enumerate(files)]
         parsed.sort(key=sort_key_entry)
         for i, item in enumerate(parsed):
             if re.match(rf"^{re.escape(cid)}-\d+$", item["id"]):

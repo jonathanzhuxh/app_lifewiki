@@ -1,18 +1,18 @@
 'use strict';
 
-const CACHE_NAME = 'lifewiki-shell-v2';
+const CACHE_NAME = 'lifewiki-shell-v3';
 const SHELL_URLS = [
   './',
-  './manifest.webmanifest?v=7',
-  './assets/favicon.ico?v=7',
-  './assets/favicon.svg?v=7',
-  './assets/favicon-32.png?v=7',
-  './assets/favicon-16.png?v=7',
-  './assets/icon-180.png?v=7',
-  './assets/icon-192.png?v=7',
-  './assets/icon-512.png?v=7',
-  './site/app.css?v=7',
-  './site/app.js?v=7',
+  './manifest.webmanifest?v=8',
+  './assets/favicon.ico?v=8',
+  './assets/favicon.svg?v=8',
+  './assets/favicon-32.png?v=8',
+  './assets/favicon-16.png?v=8',
+  './assets/icon-180.png?v=8',
+  './assets/icon-192.png?v=8',
+  './assets/icon-512.png?v=8',
+  './site/app.css?v=8',
+  './site/app.js?v=8',
 ];
 
 self.addEventListener('install', (event) => {
