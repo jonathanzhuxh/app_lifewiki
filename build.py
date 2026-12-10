@@ -137,7 +137,20 @@ def parse_filename_meta(stem: str, fm: dict, default_order: int):
     return order, title, years
 
 
-def parse_markdown_entry(md_path: Path, section: str, idx: int):
+def load_summaries_map(base: Path) -> dict:
+    p = base / "summaries.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k).strip(): str(v).strip() for k, v in data.items() if v}
+    except Exception as exc:
+        print(f"[WARN] 读取 summaries.json 失败: {exc}", file=sys.stderr)
+    return {}
+
+
+def parse_markdown_entry(md_path: Path, section: str, idx: int, summaries_map=None):
     raw = md_path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(raw)
     heading_title, blocks, paragraphs, toc, char_count = parse_body_blocks(body)
@@ -149,7 +162,13 @@ def parse_markdown_entry(md_path: Path, section: str, idx: int):
 
     plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
     default_summary = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
-    summary = (fm.get("summary") or "").strip() or default_summary
+    smap = summaries_map or {}
+    summary = (
+        (fm.get("summary") or "").strip()
+        or smap.get(md_path.stem, "")
+        or smap.get(title, "")
+        or default_summary
+    )
 
     entry = {
         "id": fm.get("id") or f"{section}-{order:02d}",
@@ -177,6 +196,7 @@ def find_section_dir(base: Path, candidates: tuple[str, ...]):
 
 
 def build_archive_dict():
+    summaries_map = load_summaries_map(CONTENT_DIR)
     chronicle_dir = find_section_dir(CONTENT_DIR, ("1. 个人编年", "个人编年"))
     topics_dir = find_section_dir(CONTENT_DIR, ("2. 专题日志", "专题日志"))
 
@@ -191,12 +211,16 @@ def build_archive_dict():
         else []
     )
 
-    chronicle_entries = [parse_markdown_entry(fp, "chronicle", i) for i, fp in enumerate(chronicle_files)]
+    chronicle_entries = [
+        parse_markdown_entry(fp, "chronicle", i, summaries_map) for i, fp in enumerate(chronicle_files)
+    ]
     chronicle_entries.sort(key=lambda x: (x["order"], x["_stem"]))
     for i, item in enumerate(chronicle_entries):
         item["id"] = f"chronicle-{i + 1:02d}"
 
-    topics_entries = [parse_markdown_entry(fp, "topics", i) for i, fp in enumerate(topics_files)]
+    topics_entries = [
+        parse_markdown_entry(fp, "topics", i, summaries_map) for i, fp in enumerate(topics_files)
+    ]
     topics_entries.sort(key=lambda x: (x["order"], x["_stem"]))
     for i, item in enumerate(topics_entries):
         item["id"] = f"topics-{i + 1:02d}"
