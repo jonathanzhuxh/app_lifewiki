@@ -203,7 +203,7 @@ function renderChronicle() {
     .map(
       (e, idx) => `
       <article class="chronicle-item" data-open-id="${escapeHtml(e.id)}" role="button" tabindex="0">
-        <div class="chronicle-index">${String(e.order || idx + 1).padStart(2, '0')}</div>
+        <div class="chronicle-index">${String(idx + 1).padStart(2, '0')}</div>
         <div class="chronicle-body">
           <div class="chronicle-meta">
             ${e.years ? `<span class="year-badge">${escapeHtml(e.years)}</span>` : ''}
