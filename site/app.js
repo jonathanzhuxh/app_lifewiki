@@ -120,6 +120,7 @@ function buildIndex() {
   for (const e of DATA.entries) {
     entryById.set(e.id, e);
     targetByTitle.set(e.title, e.id);
+    if (e.stem) targetByTitle.set(e.stem, e.id);
     if (e.years) {
       targetByTitle.set(`${e.order} ${e.title} ${e.years}`, e.id);
     }

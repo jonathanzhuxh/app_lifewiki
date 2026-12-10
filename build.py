@@ -23,8 +23,8 @@ from pathlib import Path
 
 CONTENT_DIR = Path(__file__).parent / "content"
 WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
-CHRONICLE_NAME_RE = re.compile(r"^(\d+)\s+(.+?)\s+(\d{4}(?:-(?:\d{4})?)?)$")
-CHRONICLE_NUM_RE = re.compile(r"^(\d+)\s+(.+)$")
+CHRONICLE_NAME_RE = re.compile(r"^(?:\d+\.)?(\d+)(?:[\s._、-]+)(.+?)\s+(\d{4}(?:-(?:\d{4})?)?)$")
+LEADING_NUM_RE = re.compile(r"^(?:\d+\.)?(\d+)(?:[\s._、-]+)(.+)$")
 
 
 def parse_frontmatter(text: str):
@@ -107,9 +107,9 @@ def parse_body_blocks(body: str):
     return heading_title, blocks, paragraphs, toc, char_count
 
 
-def parse_chronicle_meta(stem: str, fm: dict):
-    """Extract order, title, years from filename like '1 童年 1989-1995'."""
-    order = 9999
+def parse_filename_meta(stem: str, fm: dict, default_order: int):
+    """Extract order, title, years from numbered or unnumbered filenames."""
+    order = default_order
     title = stem
     years = ""
 
@@ -119,7 +119,7 @@ def parse_chronicle_meta(stem: str, fm: dict):
         title = m.group(2).strip()
         years = m.group(3).strip()
     else:
-        m2 = CHRONICLE_NUM_RE.match(stem)
+        m2 = LEADING_NUM_RE.match(stem)
         if m2:
             order = int(m2.group(1))
             title = m2.group(2).strip()
@@ -142,21 +142,17 @@ def parse_markdown_entry(md_path: Path, section: str, idx: int):
     fm, body = parse_frontmatter(raw)
     heading_title, blocks, paragraphs, toc, char_count = parse_body_blocks(body)
 
-    if section == "chronicle":
-        order, title, years = parse_chronicle_meta(md_path.stem, fm)
-        if not title and heading_title:
-            title = heading_title
-    else:
-        order = int(fm["order"]) if fm.get("order", "").isdigit() else idx + 1
-        title = (fm.get("title") or heading_title or md_path.stem).strip()
-        years = (fm.get("years") or fm.get("year") or "").strip()
+    default_order = 9999 if section == "chronicle" else idx + 1
+    order, title, years = parse_filename_meta(md_path.stem, fm, default_order)
+    if not fm.get("title") and heading_title and title == md_path.stem:
+        title = heading_title
 
     plain_first = strip_wikilink_markup(paragraphs[0]) if paragraphs else ""
     default_summary = (plain_first[:90] + "…") if len(plain_first) > 90 else plain_first
     summary = (fm.get("summary") or "").strip() or default_summary
 
     entry = {
-        "id": (fm.get("id") or f"{section}-{order:02d}" if section == "chronicle" else f"{section}-{idx + 1:02d}"),
+        "id": fm.get("id") or f"{section}-{order:02d}",
         "section": section,
         "order": order,
         "title": title,
@@ -172,9 +168,17 @@ def parse_markdown_entry(md_path: Path, section: str, idx: int):
     return entry
 
 
+def find_section_dir(base: Path, candidates: tuple[str, ...]):
+    for name in candidates:
+        p = base / name
+        if p.is_dir():
+            return p
+    return base / candidates[0]
+
+
 def build_archive_dict():
-    chronicle_dir = CONTENT_DIR / "个人编年"
-    topics_dir = CONTENT_DIR / "专题日志"
+    chronicle_dir = find_section_dir(CONTENT_DIR, ("1. 个人编年", "个人编年"))
+    topics_dir = find_section_dir(CONTENT_DIR, ("2. 专题日志", "专题日志"))
 
     chronicle_files = (
         sorted(fp for fp in chronicle_dir.glob("*.md") if not fp.name.startswith("_"))
@@ -206,7 +210,7 @@ def build_archive_dict():
     for e in entries:
         if e["charCount"] == 0:
             warnings.append(f"[{e['section']}] 「{e['title']}」正文为空")
-        e.pop("_stem", None)
+        e["stem"] = e.pop("_stem", "")
 
     total_chars = sum(e["charCount"] for e in entries)
 
